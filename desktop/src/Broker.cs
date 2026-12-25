@@ -16,6 +16,7 @@ namespace Pult
         public const int DefaultTickMs = 1000;
         private const int ClosedOutcomesLimit = 500;
         public const int OutcomeSummaryLimit = 120;
+        private const string InterruptSummary = "Остановка хода";
 
         private readonly object gate = new object();
         private readonly IRelay relay;
@@ -24,6 +25,7 @@ namespace Pult
         private readonly List<IAgent> agents = new List<IAgent>();
         private readonly List<PendingRequest> pending = new List<PendingRequest>();
         private readonly Dictionary<string, string> closedOutcomes = new Dictionary<string, string>();
+        private readonly Dictionary<string, PhoneCommand> commands = new Dictionary<string, PhoneCommand>(StringComparer.Ordinal);
         private readonly Queue<string> closedOrder = new Queue<string>();
         private readonly List<Dictionary<string, object>> recentOutcomes = new List<Dictionary<string, object>>();
         private readonly Dictionary<string, long> helloFeeds = new Dictionary<string, long>();
@@ -105,11 +107,11 @@ namespace Pult
                     {
                         { "id", request.Id },
                         { "kind", request.KindName },
-                        { "thread", request.Thread == null ? null : request.Thread.Id },
+                        { "thread", request.Thread.Id },
                         { "tool", request.ToolName },
                         { "answerable", !request.Ghost },
                         { "handed_to_hook", request.Handed },
-                        { "seconds_left", Math.Max(0, (int)(request.DeadlineUtc - DateTime.UtcNow).TotalSeconds) }
+                        { "seconds_left", request.DeadlineUtc == DateTime.MaxValue ? null : (object)Math.Max(0, (int)(request.DeadlineUtc - DateTime.UtcNow).TotalSeconds) }
                     });
                 }
                 return new Dictionary<string, object> { { "mode", ModeName(mode) }, { "threads", threads }, { "requests", requests } };
@@ -129,6 +131,7 @@ namespace Pult
                 closedOutcomes.Clear();
                 closedOrder.Clear();
                 recentOutcomes.Clear();
+                commands.Clear();
                 helloFeeds.Clear();
                 helloCapabilities.Clear();
                 foreach (IAgent agent in agents) agent.BeginSession();
@@ -149,6 +152,7 @@ namespace Pult
                 closedOutcomes.Clear();
                 closedOrder.Clear();
                 recentOutcomes.Clear();
+                commands.Clear();
                 helloFeeds.Clear();
                 helloCapabilities.Clear();
             }
@@ -223,6 +227,12 @@ namespace Pult
                 case "text_response":
                     Answer(requestId, RequestKind.Text, inner);
                     return;
+                case "send_text":
+                    Receive(new PhoneCommand(requestId, PhoneCommand.Send, Json.String(inner, "thread"), LastSeqOf(inner), MessageRules.Cut(Json.String(inner, "text"), OutcomeSummaryLimit)) { Text = Json.String(inner, "text") });
+                    return;
+                case "interrupt":
+                    Receive(new PhoneCommand(requestId, PhoneCommand.Interrupt, Json.String(inner, "thread"), LastSeqOf(inner), InterruptSummary));
+                    return;
                 default:
                     if (requestId != null) Answer(requestId, null, null);
                     return;
@@ -247,6 +257,7 @@ namespace Pult
                     state.PhoneSent = helloFeeds.TryGetValue(state.Id, out seq) ? seq : 0;
                 }
                 SaveSession();
+                foreach (IAgent agent in agents) agent.RouteChanged();
             }
             ScheduleSnapshot();
         }
@@ -298,7 +309,7 @@ namespace Pult
 
         private bool HasOpenRequestFor(string threadId)
         {
-            lock (gate) return pending.Any(r => !r.Released && r.Thread != null && r.Thread.Id == threadId);
+            lock (gate) return pending.Any(r => !r.Released && r.Thread.Id == threadId);
         }
 
         public string RouteRefusal()
@@ -336,6 +347,75 @@ namespace Pult
             }
             AppLog.Append("phone answer for closed request " + requestId + ": " + closed);
             if (requestId != null) SendResolved(requestId, closed);
+        }
+
+        private long LastSeqOf(Dictionary<string, object> inner)
+        {
+            ThreadState thread = hub.Find(Json.String(inner, "thread"));
+            return thread == null ? 0 : thread.LastSeq;
+        }
+
+        private void Receive(PhoneCommand command)
+        {
+            lock (gate)
+            {
+                if (stopped || !hub.Active) return;
+                PhoneCommand known;
+                if (commands.TryGetValue(command.Id, out known))
+                {
+                    if (known.Outcome != null) SendResolved(known.Id, known.Outcome);
+                    return;
+                }
+                commands[command.Id] = command;
+                command.Thread = hub.Find(command.ThreadId);
+                SaveSession();
+                string refusal = command.Thread == null ? "thread not in the session"
+                    : mode == ControlMode.Pc ? "mode pc"
+                    : !command.Thread.Source.Can.Contains(command.Kind) ? "agent cannot" : null;
+                if (refusal == null)
+                {
+                    command.Thread.Source.Agent.Execute(command);
+                    return;
+                }
+                AppLog.Append("phone " + command.Kind + " " + command.Id + " refused: " + refusal);
+                Complete(command, Outcome.Failed);
+            }
+        }
+
+        public void MarkPassed(PhoneCommand command)
+        {
+            command.Passed = true;
+            SaveSession();
+        }
+
+        public void Complete(PhoneCommand command, string outcome)
+        {
+            if (command.Outcome != null) return;
+            command.Outcome = outcome;
+            if (command.Thread != null) Remember(command.Id, command.Kind, command.ThreadId, command.AfterSeq, command.Summary, outcome);
+            SaveSession();
+            AppLog.Append("phone " + command.Kind + " " + command.Id + ": " + outcome);
+            SendResolved(command.Id, outcome);
+        }
+
+        public bool IsSentText(string id, string threadId)
+        {
+            PhoneCommand command;
+            return id != null && commands.TryGetValue(id, out command) && command.Kind == PhoneCommand.Send && command.ThreadId == threadId;
+        }
+
+        private void Remember(string id, string kind, string thread, long afterSeq, string summary, string outcome)
+        {
+            recentOutcomes.Add(new Dictionary<string, object>
+            {
+                { "request_id", id },
+                { "kind", kind },
+                { "thread", thread },
+                { "after_seq", afterSeq },
+                { "summary", summary },
+                { "outcome", outcome }
+            });
+            while (recentOutcomes.Count > RecentOutcomesLimit) recentOutcomes.RemoveAt(0);
         }
 
         private static string AnswerProblem(PendingRequest request, Dictionary<string, object> response)
@@ -398,17 +478,7 @@ namespace Pult
             closedOutcomes[request.Id] = request.Outcome;
             closedOrder.Enqueue(request.Id);
             while (closedOrder.Count > ClosedOutcomesLimit) closedOutcomes.Remove(closedOrder.Dequeue());
-            if (request.Thread == null) return;
-            recentOutcomes.Add(new Dictionary<string, object>
-            {
-                { "request_id", request.Id },
-                { "kind", request.KindName },
-                { "thread", request.Thread.Id },
-                { "after_seq", Convert.ToInt64(request.Message["after_seq"], CultureInfo.InvariantCulture) },
-                { "summary", MessageRules.Cut(request.Summary ?? "", OutcomeSummaryLimit) },
-                { "outcome", request.Outcome }
-            });
-            while (recentOutcomes.Count > RecentOutcomesLimit) recentOutcomes.RemoveAt(0);
+            Remember(request.Id, request.KindName, request.Thread.Id, Convert.ToInt64(request.Message["after_seq"], CultureInfo.InvariantCulture), MessageRules.Cut(request.Summary ?? "", OutcomeSummaryLimit), request.Outcome);
         }
 
         public void SaveSession()
@@ -417,7 +487,6 @@ namespace Pult
             var open = new List<object>();
             foreach (PendingRequest request in pending)
             {
-                if (request.Thread == null) continue;
                 open.Add(new Dictionary<string, object>
                 {
                     { "id", request.Id },
@@ -438,6 +507,7 @@ namespace Pult
                 { "requests", open },
                 { "outcomes", new List<object>(recentOutcomes) },
                 { "closed", closed },
+                { "commands", commands.Values.Select(c => (object)c.ToStorage()).ToList() },
                 { "hello", new Dictionary<string, object> { { "capabilities", new List<object>(helloCapabilities) }, { "feeds", feeds } } }
             };
             StateFiles.Write(hub.SessionFile, session);
@@ -485,20 +555,19 @@ namespace Pult
                 if (thread == null || !StrictJson.IsIdentifier(id)) continue;
                 closedOutcomes[id] = outcome;
                 closedOrder.Enqueue(id);
-                recentOutcomes.Add(new Dictionary<string, object>
-                {
-                    { "request_id", id },
-                    { "kind", kind },
-                    { "thread", thread.Id },
-                    { "after_seq", Json.Long(saved, "after_seq", 0) },
-                    { "summary", Json.String(saved, "summary") ?? "" },
-                    { "outcome", outcome }
-                });
+                Remember(id, kind, thread.Id, Json.Long(saved, "after_seq", 0), Json.String(saved, "summary") ?? "", outcome);
                 if (outcome == Outcome.Expired && kind != "text") hub.SetPcDialog(thread, true);
                 SendResolved(id, outcome);
                 AppLog.Append("request " + id + " closed after restart: " + outcome);
             }
-            while (recentOutcomes.Count > RecentOutcomesLimit) recentOutcomes.RemoveAt(0);
+            foreach (object item in Json.Items(session, "commands"))
+            {
+                PhoneCommand command = PhoneCommand.FromStorage(item as Dictionary<string, object>);
+                if (command == null) continue;
+                commands[command.Id] = command;
+                command.Thread = hub.Find(command.ThreadId);
+                if (command.Outcome == null) Complete(command, command.Passed ? Outcome.Unknown : Outcome.Failed);
+            }
             while (closedOrder.Count > ClosedOutcomesLimit) closedOutcomes.Remove(closedOrder.Dequeue());
         }
 

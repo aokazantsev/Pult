@@ -1,6 +1,9 @@
+using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 
 namespace Pult
 {
@@ -19,26 +22,52 @@ namespace Pult
 
         public string ReadLine(int timeoutMs, int maxBytes)
         {
-            socket.ReceiveTimeout = timeoutMs;
+            byte[] line = ReadBytes(timeoutMs, maxBytes);
+            return line == null ? null : Decode(line);
+        }
+
+        public static string Decode(byte[] line)
+        {
+            return Encoding.UTF8.GetString(line).TrimEnd('\r');
+        }
+
+        public byte[] ReadBytes(int timeoutMs, int maxBytes)
+        {
+            Stopwatch clock = Stopwatch.StartNew();
+            int scanned = 0;
             while (true)
             {
-                byte[] data = pending.GetBuffer();
                 int length = (int)pending.Length;
-                for (int i = 0; i < length; i++)
+                int end = Array.IndexOf(pending.GetBuffer(), (byte)'\n', scanned, length - scanned);
+                if (end >= maxBytes || (end < 0 && length >= maxBytes)) return null;
+                if (end >= 0) return TakeLine(end, length);
+                scanned = length;
+                if (timeoutMs != Timeout.Infinite)
                 {
-                    if (data[i] != (byte)'\n') continue;
-                    string line = Encoding.UTF8.GetString(data, 0, i).TrimEnd('\r');
-                    var rest = new byte[length - i - 1];
-                    System.Array.Copy(data, i + 1, rest, 0, rest.Length);
-                    pending.SetLength(0);
-                    pending.Write(rest, 0, rest.Length);
-                    return line;
+                    long left = timeoutMs - clock.ElapsedMilliseconds;
+                    if (left <= 0) return null;
+                    socket.ReceiveTimeout = (int)left;
                 }
-                if (length > maxBytes) return null;
+                else
+                {
+                    socket.ReceiveTimeout = 0;
+                }
                 int read = stream.Read(buffer, 0, buffer.Length);
                 if (read <= 0) return null;
                 pending.Write(buffer, 0, read);
             }
+        }
+
+        private byte[] TakeLine(int end, int length)
+        {
+            byte[] data = pending.GetBuffer();
+            var line = new byte[end];
+            Array.Copy(data, line, end);
+            var rest = new byte[length - end - 1];
+            Array.Copy(data, end + 1, rest, 0, rest.Length);
+            pending.SetLength(0);
+            pending.Write(rest, 0, rest.Length);
+            return line;
         }
 
         public void WriteLine(string line, int timeoutMs)
@@ -61,7 +90,7 @@ namespace Pult
                 {
                     return true;
                 }
-                catch (System.ObjectDisposedException)
+                catch (ObjectDisposedException)
                 {
                     return true;
                 }

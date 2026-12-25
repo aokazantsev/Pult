@@ -10,12 +10,22 @@ namespace Pult.Tests
     internal static class Tests
     {
         private const string Session = "s-1";
+        private static int part;
+        private static int parts = 1;
+        private static int index;
+        private static string prefix = "";
         private static readonly string Sandbox = Path.Combine(Path.GetTempPath(), "PultTests-" + Guid.NewGuid().ToString("N"));
         private static int failed;
         private static int passed;
 
-        private static int Main()
+        private static int Main(string[] args)
         {
+            if (args.Length == 1) prefix = args[0];
+            if (args.Length == 2)
+            {
+                part = int.Parse(args[0]);
+                parts = int.Parse(args[1]);
+            }
             Isolate();
             Run("vectors: keys", VectorTests.Keys);
             Run("vectors: pairing", VectorTests.Pairing);
@@ -203,6 +213,45 @@ namespace Pult.Tests
             Run("control: unpair refused while exiting", ControlTests.UnpairIsRefusedWhileExiting);
             Run("control: pair command fills the window", ControlTests.PairCommandFillsTheWindow);
             Run("control: QR answer follows the window", ControlTests.QrAnswerFollowsTheWindow);
+            Run("plugin vectors: mac", PluginVectorTests.Mac);
+            Run("plugin vectors: lines", PluginVectorTests.Lines);
+            Run("plugin vectors: valid", PluginVectorTests.Valid);
+            Run("plugin vectors: reject", PluginVectorTests.Reject);
+            Run("plugin vectors: handshake", PluginVectorTests.Handshake);
+            Run("plugin vectors: threads", PluginVectorTests.Threads);
+            Run("plugin vectors: requests", PluginVectorTests.Requests);
+            Run("plugin vectors: commands", PluginVectorTests.Commands);
+            Run("plugin vectors: history", PluginVectorTests.History);
+            Run("plugin vectors: connections", PluginVectorTests.Connections);
+            Run("plugin: handshake refusals", PluginSocketTests.HandshakeRefusals);
+            Run("plugin: conversation", PluginSocketTests.Conversation);
+            Run("plugin: reconnect and restart", PluginSocketTests.ReconnectAndRestart);
+            Run("plugin: broken plugin", PluginSocketTests.BrokenPlugin);
+            Run("plugin: slow plugin", PluginSocketTests.SlowPlugin);
+            Run("plugin: two connections", PluginSocketTests.TwoConnections);
+            Run("plugin: hooks share the port", PluginSocketTests.HooksShareThePort);
+            Run("plugin: folders are filtered", PluginTests.FoldersAreFiltered);
+            Run("plugin: entries are cut", PluginTests.EntriesAreCut);
+            Run("plugin: reason is dropped", PluginTests.ReasonIsDropped);
+            Run("plugin: choice needs the phone", PluginTests.ChoiceNeedsThePhone);
+            Run("plugin: refused card is not repeated", PluginTests.RefusedCardIsNotRepeated);
+            Run("plugin: parent is shown", PluginTests.ParentIsShown);
+            Run("plugin: repeated pairing", PluginTests.RepeatedPairing);
+            Run("plugin: state survives restart", PluginTests.StateSurvivesRestart);
+            Run("plugin: commands are not repeated", PluginTests.CommandsAreNotRepeated);
+            Run("plugin: idle counts plugin events", PluginTests.IdleCountsPluginEvents);
+            Run("plugin: stop closes cards", PluginTests.StopClosesCards);
+            Run("plugin: late history is ignored", PluginTests.LateHistoryIsIgnored);
+            Run("plugin: held entries go with the connection", PluginTests.HeldEntriesGoWithTheConnection);
+            Run("plugin: first answer waits for the connection", PluginTests.FirstAnswerWaitsForTheConnection);
+            Run("plugin: answered request is forgotten", PluginTests.AnsweredRequestIsForgotten);
+            Run("plugin: answer in doubt is not asked again", PluginTests.AnswerInDoubtIsNotAskedAgain);
+            Run("plugin: parents in a circle", PluginTests.ParentsInACircle);
+            Run("plugin: refused card comes back in a new session", PluginTests.RefusedCardComesBackInANewSession);
+            Run("plugin: evicted thread keeps the doubt", PluginTests.EvictedThreadKeepsTheDoubt);
+            Run("plugin: thread evicted by its parent", PluginTests.ThreadEvictedByItsParent);
+            Run("plugin: thread evicted during synced", PluginTests.ThreadEvictedDuringSynced);
+            Run("plugin: pairing window takes plugin folders", PluginTests.PairingWindowTakesPluginFolders);
             Console.WriteLine();
             Console.WriteLine("passed " + passed + ", failed " + failed);
             try
@@ -223,6 +272,7 @@ namespace Pult.Tests
 
         private static void Run(string name, Action test)
         {
+            if (index++ % parts != part || !name.StartsWith(prefix, StringComparison.Ordinal)) return;
             try
             {
                 test();
@@ -233,6 +283,7 @@ namespace Pult.Tests
             {
                 failed++;
                 Console.WriteLine("FAIL  " + name + ": " + error.Message);
+                Console.WriteLine(error.StackTrace);
             }
         }
 

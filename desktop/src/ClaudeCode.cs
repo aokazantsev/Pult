@@ -56,6 +56,7 @@ namespace Pult
 
         public bool Restore(ThreadState thread, Dictionary<string, object> saved)
         {
+            if (saved.ContainsKey("agent")) return false;
             threads.Restore(thread, saved);
             return true;
         }
@@ -115,6 +116,11 @@ namespace Pult
             if (output == null) return;
             if (request.Kind == RequestKind.Text) threads.NotePhoneText(request.Thread, Json.String(response, "text"), request.Id);
             Release(request, output, Outcome.Answered, "phone answer");
+        }
+
+        public void Execute(PhoneCommand command)
+        {
+            broker.Complete(command, Outcome.Failed);
         }
 
         public void Stop()
@@ -222,7 +228,7 @@ namespace Pult
             }
             FeedLimits.Fit(message);
             var request = new HookRequest(id, choice ? RequestKind.Choice : RequestKind.Permission, hookEvent, Deadline(hookLimit), message, thread);
-            request.Summary = choice ? ChoiceSummary(message) : MessageRules.Cut(hookEvent.ToolName + ": " + (string)message["summary"], Broker.OutcomeSummaryLimit);
+            request.Summary = choice ? ChoiceAnswers.Summary(message) : MessageRules.Cut(hookEvent.ToolName + ": " + (string)message["summary"], Broker.OutcomeSummaryLimit);
             if (choice && !choiceDelivery)
             {
                 RegisterGhost(request);
@@ -475,12 +481,6 @@ namespace Pult
                 list.Add(entry);
             }
             return new Dictionary<string, object> { { "questions", list } };
-        }
-
-        private static string ChoiceSummary(Dictionary<string, object> message)
-        {
-            var first = (Dictionary<string, object>)((IList)message["questions"])[0];
-            return MessageRules.Cut((string)first["question"], Broker.OutcomeSummaryLimit);
         }
 
         private static string PermissionOutput(Dictionary<string, object> inner)

@@ -224,7 +224,10 @@
     {"name": "switched to the PC while the answer waited for the plugin", "kind": "permission", "mode": "phone", "events": ["request", "disconnect", "answer", "mode_pc", "return_named"], "expected": {"outcomes": ["resolved_on_pc"], "answers_sent": 0, "card_open": false, "pc_dialog": true}},
     {"name": "Pult restarted, still standing", "kind": "permission", "mode": "phone", "events": ["request", "restart", "return_named"], "expected": {"outcomes": ["expired"], "answers_sent": 0, "card_open": true, "pc_dialog": true}},
     {"name": "Pult restarted after the answer was sent, still standing", "kind": "permission", "mode": "phone", "events": ["request", "answer", "restart", "return_named"], "expected": {"outcomes": ["unknown"], "answers_sent": 1, "card_open": true, "pc_dialog": true}},
-    {"name": "Pult restarted, closed meanwhile", "kind": "permission", "mode": "phone", "events": ["request", "restart", "return_unnamed"], "expected": {"outcomes": ["expired"], "answers_sent": 0, "card_open": false, "pc_dialog": false}}
+    {"name": "Pult restarted, closed meanwhile", "kind": "permission", "mode": "phone", "events": ["request", "restart", "return_unnamed"], "expected": {"outcomes": ["expired"], "answers_sent": 0, "card_open": false, "pc_dialog": false}},
+    {"name": "new pairing while the request stands", "kind": "permission", "mode": "phone", "events": ["request", "new_pairing"], "expected": {"outcomes": [], "answers_sent": 0, "card_open": true, "pc_dialog": true}},
+    {"name": "new pairing while the answer was on its way", "kind": "permission", "mode": "phone", "events": ["request", "answer", "new_pairing"], "expected": {"outcomes": [], "answers_sent": 1, "card_open": false, "pc_dialog": false}},
+    {"name": "no reply, then a new pairing", "kind": "permission", "mode": "phone", "events": ["request", "answer", "no_reply", "new_pairing"], "expected": {"outcomes": ["unknown"], "answers_sent": 1, "card_open": false, "pc_dialog": false}}
   ],
   "commands": [
     {"name": "text taken", "type": "send_text", "can": ["send", "interrupt"], "mode": "phone", "connected": true, "in_session": true, "events": ["received", "passed", "reply_ok"], "expected": {"resolved": ["answered"], "sent": 1}},

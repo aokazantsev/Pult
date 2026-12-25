@@ -30,6 +30,7 @@ namespace Pult
         private readonly Button newQrButton = new Button();
         private readonly Button closeButton = new Button();
         private readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer { Interval = 1000 };
+        private readonly List<string> arrived = new List<string>();
         private PairingOffer offer;
         private RelayClient pending;
         private bool creating;
@@ -73,7 +74,8 @@ namespace Pult
             folderList.HorizontalScrollbar = true;
             if (request == null || request.Folders.Count == 0)
             {
-                folders.FindFolders(RecentFolders, AddFound);
+                folders.FindFolders(RecentFolders, OnFound);
+                TakeFolders();
             }
             else
             {
@@ -293,6 +295,7 @@ namespace Pult
 
         private void Tick()
         {
+            TakeFolders();
             if (offer == null) return;
             TimeSpan left = offer.ExpiresAtUtc - DateTime.UtcNow;
             if (left <= ReissueMargin)
@@ -341,9 +344,23 @@ namespace Pult
             }
         }
 
-        private void AddFound(IList<string> found)
+        private void OnFound(IList<string> found)
         {
-            foreach (string folder in found) AddFolder(folder);
+            lock (arrived) arrived.AddRange(found);
+        }
+
+        public void TakeFolders()
+        {
+            List<string> folders;
+            lock (arrived)
+            {
+                folders = new List<string>(arrived);
+                arrived.Clear();
+            }
+            if (paired) return;
+            bool added = false;
+            foreach (string folder in folders) added |= AddFolder(folder);
+            if (added) ApplyFolders();
         }
 
         private bool AddFolder(string folder)

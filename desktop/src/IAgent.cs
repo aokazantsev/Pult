@@ -20,6 +20,8 @@ namespace Pult
 
         void Answer(PendingRequest request, Dictionary<string, object> response);
 
+        void Execute(PhoneCommand command);
+
         void Stop();
     }
 }

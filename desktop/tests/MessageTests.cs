@@ -67,13 +67,13 @@ namespace Pult.Tests
         {
             Dictionary<string, object> data = VectorTests.Load("messages.json");
             var failures = new List<string>();
-            foreach (object item in (object[])data["valid"])
+            foreach (object item in Json.Items(data, "valid").Concat(Json.Items(Json.Object(data, "agents"), "valid")))
             {
                 var vector = (Dictionary<string, object>)item;
                 string problem = MessageRules.Check((Dictionary<string, object>)vector["message"], (string)vector["to"]);
                 if (problem != null) failures.Add("valid " + vector["name"] + ": " + problem);
             }
-            foreach (object item in (object[])data["reject"])
+            foreach (object item in Json.Items(data, "reject").Concat(Json.Items(Json.Object(data, "agents"), "reject")))
             {
                 var vector = (Dictionary<string, object>)item;
                 Dictionary<string, object> message = vector.ContainsKey("text") ? StrictJson.TryParseObject((string)vector["text"]) : (Dictionary<string, object>)vector["message"];
@@ -161,7 +161,7 @@ namespace Pult.Tests
         public static void BuiltMessagesEqualExamples()
         {
             var hub = new ThreadHub(new object(), new FakeRelay(), Path.GetTempPath());
-            Func<string, string, string, bool, ThreadState> state = (title, folder, status, dialog) => new ThreadState { Id = "t1", Title = title, Folder = folder, Status = status, PcDialog = dialog };
+            Func<string, string, string, bool, ThreadState> state = (title, folder, status, dialog) => new ThreadState { Id = "t1", Source = new ClaudeThread(null), Title = title, Folder = folder, Status = status, PcDialog = dialog };
             Func<ThreadState, Dictionary<string, object>> thread = s =>
             {
                 Dictionary<string, object> m = hub.Describe(s, false);

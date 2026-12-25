@@ -129,7 +129,7 @@ namespace Pult
         private void DropThreadFiles()
         {
             if (!Directory.Exists(SessionDirectory)) return;
-            foreach (string file in Directory.GetFiles(SessionDirectory, "thread-*.json").Concat(new[] { Path.Combine(SessionDirectory, "uuids.txt") }))
+            foreach (string file in Directory.GetFiles(SessionDirectory, "thread-*").Concat(new[] { Path.Combine(SessionDirectory, "uuids.txt") }))
             {
                 try
                 {
@@ -223,6 +223,11 @@ namespace Pult
                 description["fork_of"] = fork;
             }
             if (state.TurnNote != null) description["turn_note"] = state.TurnNote;
+            if (state.Source.AgentName != null)
+            {
+                description["agent"] = state.Source.AgentName;
+                description["can"] = state.Source.Can.Cast<object>().ToArray();
+            }
             if (withLastSeq) description["last_seq"] = state.LastSeq;
             return description;
         }

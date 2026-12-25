@@ -31,9 +31,19 @@ namespace Pult
             get { return agent; }
         }
 
+        public string AgentName
+        {
+            get { return null; }
+        }
+
+        public IList<string> Can
+        {
+            get { return new string[0]; }
+        }
+
         public static ClaudeThread Of(ThreadState state)
         {
-            return state.Source as ClaudeThread;
+            return (ClaudeThread)state.Source;
         }
 
         public string PickTitle()

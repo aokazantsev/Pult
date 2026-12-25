@@ -8,4 +8,5 @@ set OUT=%~dp0obj\%PLATFORM%
 if not exist "%OUT%" mkdir "%OUT%"
 %CSC% /nologo /codepage:65001 /target:exe /platform:%PLATFORM% /main:Pult.Tests.Tests /out:"%OUT%\Tests.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Numerics.dll /recurse:src\*.cs tests\*.cs
 if errorlevel 1 exit /b 1
+if /i "%2"=="build" exit /b 0
 "%OUT%\Tests.exe"

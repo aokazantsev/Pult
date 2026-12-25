@@ -66,6 +66,7 @@ desktop-приложения Claude Code, как отмечает окно по 
  "mode":"phone",
  "threads":[{"thread":"…","title":"…","folder":"lab","status":"working","pc_dialog":false,"last_seq":12}],
  "requests":[{"id":"r-…","kind":"permission","thread":"…","tool":"Bash","answerable":true,"handed_to_hook":false,"seconds_left":280}],
+ "agents":[{"agent":"dsh","name":"DeepSeek","agent_version":"0.3.0","plugin_version":"1","can":["send","interrupt"],"folder":null,"synced":true}],
  "tray":"Pult: с телефона, ждут ответа: 1",
  "pairing":null,
  "notices":[{"time":"2026-11-08T14:10:02","text":"Телефон подключён, отпечаток …"}]}
@@ -76,7 +77,10 @@ desktop-приложения Claude Code, как отмечает окно по 
 - `threads` — треды сессии с полями сообщения о треде телефону (`protocol/MESSAGES.md`): статус `working`, `done`,
   `error`, `ended`, `unknown`; `pc_dialog` — стоит в диалоге на ПК.
 - `requests` — открытые запросы: `permission`, `choice`, `text`; `answerable: false` — карточка без действий
-  (`choice_delivery=0`); `handed_to_hook` — решение телефона передано хуку.
+  (`choice_delivery=0`); `handed_to_hook` — решение телефона передано хуку или плагину; `seconds_left` — `null` у запроса
+  агента с плагином: срока на ПК у него нет.
+- `agents` — подключённые плагины агентов: версии агента и плагина, что умеют, папка (если отвечают только за неё),
+  `synced` — закончили ли называть свои треды. Claude Code здесь нет: он работает через хуки.
 - `notices` — последние 20 уведомлений трея с этого запуска.
 
 ### Окно сопряжения (`pair`, `pairing`, `new-qr`, `status.pairing`)

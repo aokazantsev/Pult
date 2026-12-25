@@ -56,7 +56,7 @@ namespace Pult.Tests
         public static void BindsAtOnce()
         {
             int port = FreePort();
-            using (var listener = new HookListener(port, "s", NewBroker().Claude(), 20, 1000))
+            using (var listener = NewBroker().Listener(port, "s", 20, 1000))
             {
                 Expect(listener.Start() == HookListenerState.Listening, "listening at once");
                 Expect(Accepts(port), "accepts connections");
@@ -69,7 +69,7 @@ namespace Pult.Tests
             var occupier = new TcpListener(IPAddress.Loopback, port);
             occupier.ExclusiveAddressUse = true;
             occupier.Start();
-            using (var listener = new HookListener(port, "s", NewBroker().Claude(), 20, 10000))
+            using (var listener = NewBroker().Listener(port, "s", 20, 10000))
             {
                 Expect(listener.Start() == HookListenerState.Retrying, "retrying while busy");
                 Thread.Sleep(150);
@@ -88,7 +88,7 @@ namespace Pult.Tests
             occupier.Start();
             try
             {
-                using (var listener = new HookListener(port, "s", NewBroker().Claude(), 20, 300))
+                using (var listener = NewBroker().Listener(port, "s", 20, 300))
                 {
                     listener.Start();
                     WaitFor(() => listener.State == HookListenerState.Failed, 5000, "failed after the limit");
@@ -103,8 +103,8 @@ namespace Pult.Tests
         public static void BusyPortIsNotShared()
         {
             int port = FreePort();
-            using (var first = new HookListener(port, "s", NewBroker().Claude(), 20, 1000))
-            using (var second = new HookListener(port, "s", NewBroker().Claude(), 20, 200))
+            using (var first = NewBroker().Listener(port, "s", 20, 1000))
+            using (var second = NewBroker().Listener(port, "s", 20, 200))
             {
                 Expect(first.Start() == HookListenerState.Listening, "first listens");
                 second.Start();

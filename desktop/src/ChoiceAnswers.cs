@@ -1,11 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace Pult
 {
     internal static class ChoiceAnswers
     {
+        public static string Summary(Dictionary<string, object> request)
+        {
+            var first = (Dictionary<string, object>)Json.Items(request, "questions").First();
+            return MessageRules.Cut((string)first["question"], Broker.OutcomeSummaryLimit);
+        }
+
         public static string Validate(Dictionary<string, object> request, Dictionary<string, object> response)
         {
             if (!Json.Bool(request, "answerable")) return "not answerable";

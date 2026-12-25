@@ -537,6 +537,13 @@ class Request:
     def on_absent_60s(self):
         self.finish("expired")
 
+    def on_new_pairing(self):
+        if self.card == "passed" or self.unconfirmed:
+            self.standing = False
+        self.card = None
+        self.unconfirmed = False
+        self.open()
+
     def on_restart(self):
         self.connected = False
         self.unconfirmed = False

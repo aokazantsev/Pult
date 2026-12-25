@@ -131,11 +131,20 @@ namespace Pult
                     Ident(message, "request_id", true);
                     Text(message, "text", 8000, true, true);
                     break;
+                case "send_text":
+                    Ident(message, "request_id", true);
+                    Ident(message, "thread", true);
+                    Text(message, "text", 8000, true, true);
+                    break;
+                case "interrupt":
+                    Ident(message, "request_id", true);
+                    Ident(message, "thread", true);
+                    break;
             }
         }
 
         private static readonly string[] ToPhone = { "thread", "feed", "permission_request", "choice_request", "text_request", "resolved", "mode", "snapshot", "hello" };
-        private static readonly string[] ToPc = { "permission_response", "choice_response", "text_response", "hello" };
+        private static readonly string[] ToPc = { "permission_response", "choice_response", "text_response", "send_text", "interrupt", "hello" };
 
         private static void CheckThread(Dictionary<string, object> desc, bool inSnapshot)
         {
@@ -155,6 +164,11 @@ namespace Pult
                 Ident(forkMap, "thread", false);
             }
             Text(desc, "turn_note", 64, false, false);
+            Text(desc, "agent", 40, false, true);
+            foreach (object item in ArrayOf(desc, "can", false, 0, 16) ?? new object[0])
+            {
+                if (!(item is string) || Length((string)item) > 64) throw new Rejected("bad can");
+            }
             Int(desc, "last_seq", inSnapshot, 0);
         }
 
@@ -243,6 +257,7 @@ namespace Pult
                     Text(message, "tool", 64, true, false);
                     Text(message, "summary", 300, true, false);
                     if (message.ContainsKey("input")) CheckInput(message["input"]);
+                    Bool(message, "reason_allowed", false);
                     break;
                 case "choice_request":
                     CheckChoiceRequest(message);

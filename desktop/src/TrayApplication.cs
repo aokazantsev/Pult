@@ -33,6 +33,7 @@ namespace Pult
         private readonly AppSettings settings;
         private readonly CurrentRelay relay = new CurrentRelay();
         private readonly Broker broker;
+        private readonly PluginAgents plugins;
         private readonly HookListener listener;
         private readonly Icon icon;
         private volatile RelayClient active;
@@ -54,11 +55,13 @@ namespace Pult
             ThreadPool.QueueUserWorkItem(state => sessions.Warm());
             broker = new Broker(relay, UserDataPaths.Directory, Broker.DefaultTickMs, Broker.DefaultSnapshotDelayMs);
             var claude = new ClaudeCode(broker, sessions, TimeSpan.FromSeconds(settings.WaitSeconds), HookPollMs) { ChoiceDelivery = settings.ChoiceDelivery };
+            var limits = new PluginLimits();
+            plugins = new PluginAgents(broker, limits);
             PairRecord.Delete(UserDataPaths.File("processed-ids.txt"));
             string secret = HookSecret.LoadOrCreate();
             if (secret != null)
             {
-                listener = new HookListener(settings.HookPort, secret, claude);
+                listener = new HookListener(settings.HookPort, secret, claude, new PluginServer(secret, plugins, limits));
                 listener.StateChanged += () => Post(() => listenerItem.Text = ListenerText(settings.HookPort));
                 listener.Start();
                 listenerItem.Text = ListenerText(settings.HookPort);
@@ -536,6 +539,7 @@ namespace Pult
                 { "port", settings.HookPort },
                 { "text", listenerItem.Text }
             };
+            result["agents"] = plugins.StatusView();
             result["relay"] = RelayReport();
             foreach (KeyValuePair<string, object> part in broker.StatusView()) result[part.Key] = part.Value;
             result["tray"] = trayIcon.Text;

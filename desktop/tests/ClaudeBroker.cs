@@ -27,6 +27,12 @@ namespace Pult.Tests
             return ClaudeThread.Of(state);
         }
 
+        public static HookListener Listener(this Broker broker, int port, string secret, int retryIntervalMs, int retryLimitMs)
+        {
+            var limits = new PluginLimits();
+            return new HookListener(port, secret, broker.Claude(), new PluginServer(secret, new PluginAgents(broker, limits), limits), retryIntervalMs, retryLimitMs);
+        }
+
         public static void Handle(this Broker broker, HookEvent hookEvent, TimeSpan hookLimit, IHookChannel channel)
         {
             broker.Claude().Handle(hookEvent, hookLimit, channel);

@@ -28,22 +28,24 @@ namespace Pult
         private readonly int port;
         private readonly string secret;
         private readonly ClaudeCode claude;
+        private readonly PluginServer plugins;
         private readonly int retryIntervalMs;
         private readonly int retryLimitMs;
         private TcpListener listener;
         private volatile HookListenerState state = HookListenerState.Stopped;
         private volatile bool stopped;
 
-        public HookListener(int port, string secret, ClaudeCode claude)
-            : this(port, secret, claude, DefaultRetryIntervalMs, DefaultRetryLimitMs)
+        public HookListener(int port, string secret, ClaudeCode claude, PluginServer plugins)
+            : this(port, secret, claude, plugins, DefaultRetryIntervalMs, DefaultRetryLimitMs)
         {
         }
 
-        public HookListener(int port, string secret, ClaudeCode claude, int retryIntervalMs, int retryLimitMs)
+        public HookListener(int port, string secret, ClaudeCode claude, PluginServer plugins, int retryIntervalMs, int retryLimitMs)
         {
             this.port = port;
             this.secret = secret;
             this.claude = claude;
+            this.plugins = plugins;
             this.retryIntervalMs = retryIntervalMs;
             this.retryLimitMs = retryLimitMs;
         }
@@ -200,9 +202,14 @@ namespace Pult
                 try
                 {
                     var line = new LineSocket(socket);
-                    string text = line.ReadLine(RequestTimeoutMs, MaxRequestBytes);
-                    if (text == null) return;
-                    Dictionary<string, object> request = Json.TryParseObject(text);
+                    byte[] first = line.ReadBytes(RequestTimeoutMs, MaxRequestBytes);
+                    if (first == null) return;
+                    Dictionary<string, object> request = Json.TryParseObject(LineSocket.Decode(first));
+                    if (request != null && request.ContainsKey("type"))
+                    {
+                        plugins.Serve(socket, line, first);
+                        return;
+                    }
                     if (request == null)
                     {
                         AppLog.Append("hook request rejected: not json");

@@ -198,6 +198,11 @@ namespace Pult.Tests
             return new DesktopSessions(Path.Combine(UserDataPaths.Directory, "no-desktop-sessions"), TimeSpan.Zero);
         }
 
+        internal static void PairWith(PairingForm form)
+        {
+            form.OnPaired(Pending(form, Offer(form)));
+        }
+
         private static RelayClient Pending(PairingForm form, PairingOffer offer)
         {
             var client = new RelayClient(offer.Session, null);
