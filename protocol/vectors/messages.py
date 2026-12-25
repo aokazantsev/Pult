@@ -9,7 +9,8 @@ MAX_SAFE_INT = 2**53 - 1
 MESSAGE_BYTES = 48000
 ITEM_BYTES = 16384
 TO_PHONE = {"thread", "feed", "permission_request", "choice_request", "text_request", "resolved", "mode", "snapshot", "hello"}
-TO_PC = {"permission_response", "choice_response", "text_response", "hello"}
+TO_PC = {"permission_response", "choice_response", "text_response", "send_text", "interrupt", "hello"}
+PHONE_COMMAND_KINDS = ("send", "interrupt")
 REQUEST_TYPES = ("permission_request", "choice_request", "text_request")
 TAIL_KNOWN = 200
 TAIL_NEW = 50
@@ -35,8 +36,12 @@ def reject_duplicates(pairs):
     return out
 
 
+def reject_constant(name):
+    raise Rejected("not a JSON number " + name)
+
+
 def strict_load(text):
-    return json.loads(text, object_pairs_hook=reject_duplicates)
+    return json.loads(text, object_pairs_hook=reject_duplicates, parse_constant=reject_constant)
 
 
 def size(obj):
@@ -134,6 +139,10 @@ def check_thread(desc, in_snapshot):
         text(fork, "title", 120)
         ident(fork, "thread", required=False)
     text(desc, "turn_note", 64, required=False)
+    text(desc, "agent", 40, required=False, nonempty=True)
+    for item in array(desc, "can", required=False, maximum=16) or []:
+        if not isinstance(item, str) or len(item) > 64:
+            raise Rejected("bad can")
     integer(desc, "last_seq", required=in_snapshot)
 
 
@@ -180,6 +189,7 @@ def check_request(msg):
     if kind == "permission_request":
         text(msg, "tool", 64)
         text(msg, "summary", 300)
+        boolean(msg, "reason_allowed", required=False)
         if "input" in msg:
             check_input(msg["input"])
     elif kind == "choice_request":
@@ -306,6 +316,13 @@ def check_message(msg, to):
     elif kind == "text_response":
         ident(msg, "request_id")
         text(msg, "text", 8000, nonempty=True)
+    elif kind == "send_text":
+        ident(msg, "request_id")
+        ident(msg, "thread")
+        text(msg, "text", 8000, nonempty=True)
+    elif kind == "interrupt":
+        ident(msg, "request_id")
+        ident(msg, "thread")
 
 
 def check_choice_answer(request, response):
@@ -368,6 +385,8 @@ def apply_snapshot(state, parts):
             continue
         closed_ids.add(item["request_id"])
         card = after["cards"].get(item["request_id"])
+        if card is None and item["kind"] in PHONE_COMMAND_KINDS:
+            continue
         if card is None:
             after["cards"][item["request_id"]] = {"thread": item["thread"], "state": "closed", "outcome": item["outcome"]}
         elif card["state"] != "closed":
@@ -456,12 +475,12 @@ def run(data):
         if not ok:
             failures.append(label)
 
-    for case in data["valid"]:
+    for case in data["valid"] + data["agents"]["valid"]:
         try:
             check_message(case["message"], case["to"])
         except Rejected as e:
             failures.append("valid " + case["name"] + ": " + str(e))
-    for case in data["reject"]:
+    for case in data["reject"] + data["agents"]["reject"]:
         try:
             msg = strict_load(case["text"]) if "text" in case else case["message"]
             check_message(msg, case["to"])
@@ -483,7 +502,7 @@ def run(data):
             failures.append("choice reject accepted: " + json.dumps(response, ensure_ascii=False))
         except Rejected:
             pass
-    for case in data["snapshot_cases"]:
+    for case in data["snapshot_cases"] + data["agents"]["snapshot_cases"]:
         for part in case["parts"]:
             try:
                 check_message(part, "phone")
