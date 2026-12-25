@@ -253,6 +253,19 @@ namespace Pult.Tests
             Run("plugin: thread evicted by its parent", PluginTests.ThreadEvictedByItsParent);
             Run("plugin: thread evicted during synced", PluginTests.ThreadEvictedDuringSynced);
             Run("plugin: pairing window takes plugin folders", PluginTests.PairingWindowTakesPluginFolders);
+            Run("dsh plugin: conversation", DshPluginTests.Conversation);
+            Run("dsh plugin: restart with an open request", DshPluginTests.RestartWithAnOpenRequest);
+            Run("agent setup: new file", AgentSetupTests.NewFile);
+            Run("agent setup: foreign lines", AgentSetupTests.ForeignLines);
+            Run("agent setup: empty forms", AgentSetupTests.EmptyForms);
+            Run("agent setup: refusals", AgentSetupTests.Refusals);
+            Run("agent setup: edited block", AgentSetupTests.EditedBlock);
+            Run("agent setup: rewritten by DSH", AgentSetupTests.RewrittenByDsh);
+            Run("agent setup: home folder", AgentSetupTests.HomeFolder);
+            Run("agent setup: update", AgentSetupTests.Update);
+            Run("agent setup: busy file", AgentSetupTests.BusyFile);
+            Run("agent setup: commands", AgentSetupTests.Commands);
+            Run("agent setup: tray texts", AgentSetupTests.TrayTexts);
             Console.WriteLine();
             Console.WriteLine("passed " + passed + ", failed " + failed);
             try

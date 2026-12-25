@@ -34,6 +34,7 @@ namespace Pult
             {
                 case ControlCommand.Help: return ControlHelp.Describe();
                 case ControlCommand.Settings: return SettingsCommand(command);
+                case ControlCommand.Agent: return AgentCommand(command.AgentSetup, command.Connect);
                 case ControlCommand.Log: return LogTail(command.LogLines);
                 case ControlCommand.Start: return StartPult(pipeName, executable);
                 case ControlCommand.Exit: return ExitPult(args, pipeName);
@@ -169,6 +170,15 @@ namespace Pult
                 return ControlResult.Fail(ControlResult.Failed, "Pult accepted exit, its process is not watched: " + error.Message);
             }
             return ControlResult.Fail(ControlResult.Failed, "Pult accepted exit, but its process is still running after " + ExitPatienceMs / 1000 + " s");
+        }
+
+        public static Dictionary<string, object> AgentCommand(IAgentSetup setup, bool connect)
+        {
+            AgentSetupReport report = AgentCatalog.Apply(setup, connect);
+            Dictionary<string, object> result = report.Problem == null ? ControlResult.Ok() : ControlResult.Fail(ControlResult.Failed, report.Problem);
+            foreach (KeyValuePair<string, object> part in report.Describe(setup)) result[part.Key] = part.Value;
+            result["changed"] = report.Changed;
+            return result;
         }
 
         private static Dictionary<string, object> SettingsCommand(ControlCommand command)

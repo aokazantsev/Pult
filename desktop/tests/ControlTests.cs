@@ -86,6 +86,9 @@ namespace Pult.Tests
             Expect(Refusal("log", "--lines", "0").Contains("1-2000"), "log lines range");
             ControlCommand set = Parse("settings", "set", "wait_seconds", "60");
             Expect(set.SettingKey == "wait_seconds" && set.SettingValue == "60", "settings set");
+            Expect(Parse("agent", "connect", "dsh").Connect && !Parse("agent", "disconnect", "dsh").Connect && Parse("agent", "connect", "dsh").AgentSetup.Id == "dsh" && Parse("agent", "connect", "dsh").IsLocal, "agent");
+            Expect(Refusal("agent").Contains("connect or disconnect") && Refusal("agent", "drop", "dsh").Contains("connect or disconnect"), "agent action");
+            Expect(Refusal("agent", "connect").Contains("dsh") && Refusal("agent", "connect", "none").Contains("dsh") && Refusal("agent", "connect", "dsh", "x").Contains("unexpected"), "agent name");
             Expect(Refusal("settings", "get").Contains("settings set"), "settings without set");
             Expect(Refusal("settings", "set", "x").Contains("settings set"), "settings set without a value");
         }

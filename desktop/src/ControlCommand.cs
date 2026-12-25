@@ -19,6 +19,7 @@ namespace Pult
         public const string Settings = "settings";
         public const string Log = "log";
         public const string Help = "help";
+        public const string Agent = "agent";
         public const int MaxWaitSeconds = 600;
         public const int DefaultLogLines = 50;
         public const int MaxLogLines = 2000;
@@ -33,11 +34,13 @@ namespace Pult
         public string SettingKey;
         public string SettingValue;
         public int LogLines = DefaultLogLines;
+        public IAgentSetup AgentSetup;
+        public bool Connect;
         public Action AfterReply;
 
         public bool IsLocal
         {
-            get { return Name == Start || Name == Settings || Name == Log || Name == Help; }
+            get { return Name == Start || Name == Settings || Name == Log || Name == Help || Name == Agent; }
         }
 
         public static ControlCommand Parse(IList<string> args, string workingDirectory, out string problem)
@@ -69,6 +72,9 @@ namespace Pult
                     break;
                 case Mode:
                     problem = command.ParseMode(rest);
+                    break;
+                case Agent:
+                    problem = command.ParseAgent(rest);
                     break;
                 case Settings:
                     problem = command.ParseSettings(rest);
@@ -139,6 +145,15 @@ namespace Pult
             else if (value == "pc") TargetMode = ControlMode.Pc;
             else return "mode needs phone or pc, not " + value;
             return null;
+        }
+
+        private string ParseAgent(Queue<string> rest)
+        {
+            string action = rest.Count == 0 ? null : rest.Dequeue();
+            if (action != "connect" && action != "disconnect") return "agent needs connect or disconnect";
+            Connect = action == "connect";
+            AgentSetup = rest.Count == 0 ? null : AgentCatalog.Find(rest.Dequeue());
+            return AgentSetup == null ? "agent " + action + " needs a name: " + AgentCatalog.Names : null;
         }
 
         private string ParseSettings(Queue<string> rest)

@@ -4,11 +4,13 @@ cd /d "%~dp0"
 set APP=Pult
 set HOOK=PultHook
 set CSC="%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+set PLUGINS=
+for %%f in (plugins\*.mjs) do call set PLUGINS=%%PLUGINS%% /resource:%%f,Pult.plugins.%%~nxf
 set REFS=/r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Numerics.dll
 
 call :free %APP%
 call :free %HOOK%
-%CSC% /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /out:%APP%.exe /win32manifest:src\app.manifest /win32icon:src\app.ico %REFS% /recurse:src\*.cs
+%CSC% /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /out:%APP%.exe /win32manifest:src\app.manifest /win32icon:src\app.ico %PLUGINS% %REFS% /recurse:src\*.cs
 if errorlevel 1 exit /b 1
 copy /y src\app.config %APP%.exe.config >nul
 %CSC% /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /out:%HOOK%.exe /r:System.Web.Extensions.dll hook\*.cs

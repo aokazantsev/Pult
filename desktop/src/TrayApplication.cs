@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -28,6 +29,7 @@ namespace Pult
         private readonly ToolStripMenuItem unpairItem = new ToolStripMenuItem("Разорвать");
         private readonly ToolStripMenuItem phoneModeItem = new ToolStripMenuItem("Управление с телефона");
         private readonly ToolStripMenuItem pcModeItem = new ToolStripMenuItem("Управление с ПК");
+        private readonly ToolStripMenuItem agentsItem = new ToolStripMenuItem("Агенты");
         private readonly System.Windows.Forms.Timer refreshTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly Control ui = new Control();
         private readonly AppSettings settings;
@@ -72,6 +74,7 @@ namespace Pult
             }
             RestorePair();
             ThreadPool.QueueUserWorkItem(state => PairingFlow.CleanLeftoverClaim(null));
+            ThreadPool.QueueUserWorkItem(state => AgentCatalog.Refresh(AgentCatalog.All));
             listenerItem.Enabled = false;
             relayItem.Enabled = false;
             pairItem.Click += (sender, e) => OnPair();
@@ -88,11 +91,14 @@ namespace Pult
             menu.Items.Add(phoneModeItem);
             menu.Items.Add(pcModeItem);
             menu.Items.Add(new ToolStripSeparator());
+            foreach (IAgentSetup setup in AgentCatalog.All) agentsItem.DropDownItems.Add(AgentItem(setup));
+            menu.Items.Add(agentsItem);
             menu.Items.Add("Настройки (settings.txt)", null, OnOpenSettings);
             menu.Items.Add("Журнал", null, OnOpenLog);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Выход", null, OnExit);
             menu.Opening += (sender, e) => Refresh();
+            agentsItem.DropDownOpening += (sender, e) => RefreshAgents();
             icon = LoadTrayIcon();
             trayIcon.Icon = icon;
             trayIcon.ContextMenuStrip = menu;
@@ -343,6 +349,52 @@ namespace Pult
             trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
+        private ToolStripMenuItem AgentItem(IAgentSetup setup)
+        {
+            var item = new ToolStripMenuItem(setup.Name) { Tag = setup };
+            item.Click += (sender, e) => OnAgent(setup);
+            return item;
+        }
+
+        private void RefreshAgents()
+        {
+            var online = new HashSet<string>(plugins.StatusView().Select(p => (string)p["agent"]));
+            foreach (ToolStripMenuItem item in agentsItem.DropDownItems)
+            {
+                var setup = (IAgentSetup)item.Tag;
+                AgentSetupReport report = setup.Look();
+                item.Checked = IsConnected(report);
+                item.Enabled = report.State != AgentSetupState.NotInstalled;
+                item.Text = setup.Name + ": " + AgentText(report, online.Contains(setup.Id));
+            }
+        }
+
+        public static bool IsConnected(AgentSetupReport report)
+        {
+            return report.State == AgentSetupState.Connected || report.State == AgentSetupState.Outdated;
+        }
+
+        public static string AgentText(AgentSetupReport report, bool online)
+        {
+            if (report.Problem != null) return report.Problem;
+            if (report.State == AgentSetupState.NotInstalled) return "не установлен";
+            if (!IsConnected(report)) return "не подключён";
+            return online ? "подключён, на связи" : "подключён, агент не запущен";
+        }
+
+        private void OnAgent(IAgentSetup setup)
+        {
+            AgentSetupReport before = setup.Look();
+            bool connect = !IsConnected(before);
+            string question = connect
+                ? "Подключить " + setup.Name + "? Pult добавит в файл\n" + before.File + "\nсвой блок, остальное не меняется:\n\n" + setup.Change
+                : "Отключить " + setup.Name + "? Pult уберёт свой блок из файла\n" + before.File + "\nостальное не меняется.";
+            if (MessageBox.Show(question, AppIdentity.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            AgentSetupReport after = AgentCatalog.Apply(setup, connect);
+            if (after.Problem != null) MessageBox.Show(after.File + "\n" + after.Problem, AppIdentity.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else Notify(setup.Name + (connect ? " подключён" : " отключён"));
+        }
+
         private string RelayText()
         {
             RelayClient client = active;
@@ -540,6 +592,7 @@ namespace Pult
                 { "text", listenerItem.Text }
             };
             result["agents"] = plugins.StatusView();
+            result["agent_setup"] = AgentCatalog.StatusView();
             result["relay"] = RelayReport();
             foreach (KeyValuePair<string, object> part in broker.StatusView()) result[part.Key] = part.Value;
             result["tray"] = trayIcon.Text;

@@ -15,6 +15,7 @@ namespace Pult
             new[] { "close-pairing", "pairing window button Close (Done), for the window opened by pair" },
             new[] { "unpair", "tray menu Break the session, without the confirmation box; waits for the attempt to delete the pair on the server" },
             new[] { "mode phone|pc", "tray menu Control from the phone / from the PC" },
+            new[] { "agent connect|disconnect dsh", "tray menu Agents: writes the Pult plugin and its block into the settings of the agent, or removes them" },
             new[] { "settings [set <key> <value>]", "tray menu Settings: the values of settings.txt, or one of them changed" },
             new[] { "log [--lines <n>]", "tray menu Log: the last lines of log.txt" },
             new[] { "help", "this list" }

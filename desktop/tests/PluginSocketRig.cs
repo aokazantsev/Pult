@@ -26,7 +26,8 @@ namespace Pult.Tests
         private void Listen()
         {
             listener = new HookListener(Port, Secret, Rig.Broker.Claude(), new PluginServer(Secret, Rig.Agents, Rig.Limits));
-            if (listener.Start() != HookListenerState.Listening) throw new Exception("not listening");
+            listener.Start();
+            Until(() => listener.State == HookListenerState.Listening, "listening");
         }
 
         public FakePlugin Plugin(params object[] can)
