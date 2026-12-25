@@ -20,7 +20,7 @@ namespace Pult
         public long LastActivity;
     }
 
-    internal sealed class DesktopSessions
+    internal sealed class DesktopSessions : IFolderSource
     {
         private static readonly TimeSpan DefaultRescanInterval = TimeSpan.FromSeconds(1);
 
@@ -82,6 +82,11 @@ namespace Pult
         public void Warm()
         {
             lock (gate) Scan();
+        }
+
+        public void FindFolders(int limit, Action<IList<string>> found)
+        {
+            found(Recent(limit).Select(m => m.OriginCwd ?? m.Cwd).ToList());
         }
 
         public List<DesktopMeta> Recent(int limit)

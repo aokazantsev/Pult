@@ -92,7 +92,7 @@ namespace Pult.Tests
         public static void P05GhostClosedByPostToolUseWithAnswers()
         {
             var rig = new Rig(5);
-            rig.Broker.ChoiceDelivery = false;
+            rig.Broker.Claude().ChoiceDelivery = false;
             rig.Start("s-g", "C:\\work\\demo", null);
             rig.Hello("choice");
             HookEvent question = Question(rig, "s-g", null, "Как?", "A");
@@ -106,7 +106,7 @@ namespace Pult.Tests
         public static void P06GhostClosedByDenialOnTick()
         {
             var rig = new Rig(5);
-            rig.Broker.ChoiceDelivery = false;
+            rig.Broker.Claude().ChoiceDelivery = false;
             string dir = Temp();
             string transcript = Rig.Transcript(dir, Rig.UserLine("a1", "x", DateTime.UtcNow));
             rig.Start("s-g", "C:\\work\\demo", null);
@@ -180,7 +180,7 @@ namespace Pult.Tests
             rig.WriteMeta("local_P", "cli-p", "C:\\work\\proj", "Оркестратор", null, null);
             rig.WriteMeta("local_C", "cli-c", "C:\\work\\proj", "Дочерний", "local_P", null);
             var fresh = new FakeRelay();
-            var restarted = new Broker(fresh, TimeSpan.FromSeconds(5), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
+            var restarted = ClaudeBroker.Create(fresh, TimeSpan.FromSeconds(5), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
             restarted.BeginSession(rig.Pair, rig.PairedAt, rig.Folders, true);
             restarted.Handle(rig.Event("SessionStart", "cli-c", "C:\\work\\proj", "local_C", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             string parent = Json.String(fresh.Sent("thread").First(t => Json.String(t, "title") == "Оркестратор"), "thread");
@@ -213,7 +213,7 @@ namespace Pult.Tests
         public static void P12HelloStreamStillGetsSnapshot()
         {
             var relay = new FakeRelay();
-            var broker = new Broker(relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), Path.GetTempPath(), 0, 300);
+            var broker = ClaudeBroker.Create(relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), Path.GetTempPath(), 0, 300);
             broker.BeginSession("pair-" + Guid.NewGuid().ToString("N").Substring(0, 8), DateTime.UtcNow.AddHours(-1), new List<string> { "C:\\work" }, false);
             for (int i = 0; i < 15; i++)
             {
@@ -445,9 +445,9 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("SessionEnd", "cli-child", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Broker.Hub.All().Count == 2, "child agent session is a separate item: " + rig.Broker.Hub.All().Count);
             ThreadState parentState = rig.Broker.Hub.Find(parent);
-            Expect(parentState.Status != "ended" && !parentState.SessionIds.Contains("cli-child"), "child end does not end the desktop thread");
+            Expect(parentState.Status != "ended" && !parentState.Claude().SessionIds.Contains("cli-child"), "child end does not end the desktop thread");
             ThreadState child = rig.Broker.Hub.All().First(t => t.Id != parent);
-            Expect(child.HostId == null && !child.DesktopApp, "child is a cli thread");
+            Expect(child.Claude().HostId == null && !child.Claude().DesktopApp, "child is a cli thread");
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-1", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Broker.Hub.Find(parent).Status == "working", "desktop thread keeps its host after the child");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-other", "D:\\elsewhere", "local_H", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
@@ -463,7 +463,7 @@ namespace Pult.Tests
             string original = Json.String(rig.Relay.Sent("thread")[0], "thread");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-2", "C:\\work\\proj", "local_H", null, "source", "clear"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-2", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.Find(original).SessionIds.Contains("cli-2"), "clear keeps the item");
+            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.Find(original).Claude().SessionIds.Contains("cli-2"), "clear keeps the item");
             File.WriteAllText(Path.Combine(rig.Meta, "local_H.json"), Json.Write(new Dictionary<string, object>
             {
                 { "sessionId", "local_H" }, { "cliSessionId", "cli-3" }, { "cwd", "C:\\work\\proj" }, { "originCwd", "C:\\work\\proj" }, { "title", "Тред" },
@@ -471,7 +471,7 @@ namespace Pult.Tests
             }), new UTF8Encoding(false));
             File.SetLastWriteTimeUtc(Path.Combine(rig.Meta, "local_H.json"), DateTime.UtcNow.AddSeconds(5));
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-3", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.Find(original).SessionIds.Contains("cli-3"), "session confirmed by desktop metadata keeps the item without its start");
+            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.Find(original).Claude().SessionIds.Contains("cli-3"), "session confirmed by desktop metadata keeps the item without its start");
             rig.NoProblems();
         }
 
@@ -483,14 +483,14 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-1", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("SessionEnd", "cli-child", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Broker.Hub.All().Count == 2, "child seen first and its desktop thread are two items: " + rig.Broker.Hub.All().Count);
-            ThreadState parent = rig.Broker.Hub.All().First(t => t.SessionIds.Contains("cli-1"));
-            Expect(parent.HostId == "local_H" && parent.DesktopApp && parent.Status != "ended", "desktop thread keeps its host and is not ended by the child");
+            ThreadState parent = rig.Broker.Hub.All().First(t => t.Claude().SessionIds.Contains("cli-1"));
+            Expect(parent.Claude().HostId == "local_H" && parent.Claude().DesktopApp && parent.Status != "ended", "desktop thread keeps its host and is not ended by the child");
             rig.WriteMeta("local_U", "cli-u", "D:\\elsewhere", "Чужая папка", null, null);
             rig.Broker.Handle(rig.Event("SessionStart", "cli-uchild", "C:\\work\\proj", "local_U", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Any(t => t.SessionIds.Contains("cli-uchild") && t.HostId == null), "child of a desktop thread in an unmarked folder joins by its own folder");
+            Expect(rig.Broker.Hub.All().Any(t => t.Claude().SessionIds.Contains("cli-uchild") && t.Claude().HostId == null), "child of a desktop thread in an unmarked folder joins by its own folder");
             rig.WriteMeta("local_N", null, "C:\\work\\proj", "Новый", null, null);
             rig.Broker.Handle(rig.Event("SessionStart", "cli-n", "C:\\work\\proj", "local_N", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Any(t => t.SessionIds.Contains("cli-n") && t.HostId == "local_N"), "first session of a new desktop thread before its metadata names it keeps the host");
+            Expect(rig.Broker.Hub.All().Any(t => t.Claude().SessionIds.Contains("cli-n") && t.Claude().HostId == "local_N"), "first session of a new desktop thread before its metadata names it keeps the host");
             rig.NoProblems();
         }
 
@@ -502,10 +502,10 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-child", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-1", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Broker.Hub.All().Count == 2, "two items: " + rig.Broker.Hub.All().Count);
-            ThreadState child = rig.Broker.Hub.All().First(t => t.SessionIds.Contains("cli-child"));
-            ThreadState parent = rig.Broker.Hub.All().First(t => t.SessionIds.Contains("cli-1"));
-            Expect(child.HostId == null && !child.DesktopApp, "child's later events do not take the host");
-            Expect(parent.HostId == "local_H" && parent.DesktopApp, "desktop thread keeps its host");
+            ThreadState child = rig.Broker.Hub.All().First(t => t.Claude().SessionIds.Contains("cli-child"));
+            ThreadState parent = rig.Broker.Hub.All().First(t => t.Claude().SessionIds.Contains("cli-1"));
+            Expect(child.Claude().HostId == null && !child.Claude().DesktopApp, "child's later events do not take the host");
+            Expect(parent.Claude().HostId == "local_H" && parent.Claude().DesktopApp, "desktop thread keeps its host");
             rig.NoProblems();
         }
 
@@ -516,12 +516,12 @@ namespace Pult.Tests
             rig.WriteMeta("local_C", "cli-c", "C:\\work\\proj", "Дочерний", "local_P", null);
             rig.Broker.Handle(rig.Event("SessionStart", "cli-p", "C:\\work\\proj", "local_P", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("SessionStart", "cli-c", "C:\\work\\proj", "local_C", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            ThreadState child = rig.Broker.Hub.All().First(t => t.HostId == "local_C");
+            ThreadState child = rig.Broker.Hub.All().First(t => t.Claude().HostId == "local_C");
             Expect(child.ParentId != null, "child points at its parent");
             rig.Broker.Handle(rig.Event("SessionEnd", "cli-p", "C:\\work\\proj", "local_P", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             for (int i = 0; rig.Broker.Hub.All().Count < ThreadHub.MaxThreads; i++) rig.Start("s-fill" + i, "C:\\work\\f" + i, null);
             rig.Start("s-over", "C:\\work\\over", null);
-            Expect(rig.Broker.Hub.All().All(t => t.HostId != "local_P"), "the ended parent is dropped");
+            Expect(rig.Broker.Hub.All().All(t => t.Claude().HostId != "local_P"), "the ended parent is dropped");
             Dictionary<string, object> last = rig.Relay.Sent("thread").Last(t => Json.String(t, "thread") == child.Id);
             Expect(!last.ContainsKey("parent"), "phone learns the child has no parent in the session");
             rig.Broker.Stop();
@@ -558,7 +558,7 @@ namespace Pult.Tests
             string id = rig.Broker.Hub.All()[0].Id;
             rig.Broker.Stop();
             Broker restarted = rig.Create(true);
-            Expect(restarted.Hub.Find(id).EventTitle == "Имя события", "event title alone is saved");
+            Expect(restarted.Hub.Find(id).Claude().EventTitle == "Имя события", "event title alone is saved");
             restarted.Stop();
         }
 
@@ -610,9 +610,9 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("SessionStart", "cli-y", "C:\\work\\proj", "local_H", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("SessionStart", "cli-y", "C:\\work\\proj", "local_H", null, "source", "resume"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-1", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            ThreadState desktop = rig.Broker.Hub.All().First(t => t.SessionIds.Contains("cli-1"));
-            ThreadState other = rig.Broker.Hub.All().First(t => t.SessionIds.Contains("cli-y"));
-            Expect(desktop != other && desktop.HostId == "local_H" && other.HostId == null, "a host owned by one thread is not moved to another");
+            ThreadState desktop = rig.Broker.Hub.All().First(t => t.Claude().SessionIds.Contains("cli-1"));
+            ThreadState other = rig.Broker.Hub.All().First(t => t.Claude().SessionIds.Contains("cli-y"));
+            Expect(desktop != other && desktop.Claude().HostId == "local_H" && other.Claude().HostId == null, "a host owned by one thread is not moved to another");
             rig.NoProblems();
         }
 
@@ -660,17 +660,17 @@ namespace Pult.Tests
             MoveMeta(rig, "local_M", "cli-2", "cli-1", "C:\\work\\b");
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-2", "C:\\work\\b", "local_M", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Broker.Hub.All().Count == 2, "moved to another marked folder: a new item: " + rig.Broker.Hub.All().Count);
-            ThreadState moved = rig.Broker.Hub.All().First(t => t.SessionIds.Contains("cli-2"));
-            Expect(moved.Folder == "b" && moved.HostId == "local_M" && first.HostId == null, "new item has the new folder and the host");
+            ThreadState moved = rig.Broker.Hub.All().First(t => t.Claude().SessionIds.Contains("cli-2"));
+            Expect(moved.Folder == "b" && moved.Claude().HostId == "local_M" && first.Claude().HostId == null, "new item has the new folder and the host");
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-2", "C:\\work\\b", "local_M", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Broker.Hub.All().Count == 2, "later events stay in the new item");
             MoveMeta(rig, "local_M", "cli-3", "cli-2", "D:\\elsewhere");
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-3", "D:\\elsewhere", "local_M", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Count == 2 && rig.Broker.Hub.All().All(t => !t.SessionIds.Contains("cli-3")), "moved out of marked folders: stays on the pc");
+            Expect(rig.Broker.Hub.All().Count == 2 && rig.Broker.Hub.All().All(t => !t.Claude().SessionIds.Contains("cli-3")), "moved out of marked folders: stays on the pc");
             rig.NoProblems();
             rig.Broker.Stop();
             Broker restarted = rig.Create(true);
-            List<ThreadState> hosted = restarted.Hub.All().Where(t => t.HostId == "local_M").ToList();
+            List<ThreadState> hosted = restarted.Hub.All().Where(t => t.Claude().HostId == "local_M").ToList();
             Expect(hosted.Count == 1 && hosted[0].Folder == "b", "after a restart only the moved item keeps the host");
             restarted.Stop();
         }
@@ -714,7 +714,7 @@ namespace Pult.Tests
             second.Handle(rig.Event("SessionStart", "s-new", "C:\\work\\demo", null, null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             second.Stop();
             Broker third = rig.Create(true);
-            Expect(third.Hub.All().Count == 1 && third.Hub.All()[0].SessionIds.Contains("s-new"), "old thread files do not come back: " + third.Hub.All().Count);
+            Expect(third.Hub.All().Count == 1 && third.Hub.All()[0].Claude().SessionIds.Contains("s-new"), "old thread files do not come back: " + third.Hub.All().Count);
             third.Stop();
         }
 
@@ -726,11 +726,11 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-1", "C:\\work\\a", "local_R", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             MoveMeta(rig, "local_R", "cli-2", "cli-1", "D:\\elsewhere");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-2", "D:\\elsewhere", "local_R", null, "source", "resume"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().All(t => !t.SessionIds.Contains("cli-2")), "resumed in an unmarked folder: stays on the pc");
+            Expect(rig.Broker.Hub.All().All(t => !t.Claude().SessionIds.Contains("cli-2")), "resumed in an unmarked folder: stays on the pc");
             MoveMeta(rig, "local_R", "cli-3", "cli-2", "C:\\work\\b");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-3", "C:\\work\\b", "local_R", null, "source", "resume"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            ThreadState moved = rig.Broker.Hub.All().FirstOrDefault(t => t.SessionIds.Contains("cli-3"));
-            Expect(moved != null && moved.Folder == "b" && moved.HostId == "local_R", "resumed in another marked folder: a new item with that folder");
+            ThreadState moved = rig.Broker.Hub.All().FirstOrDefault(t => t.Claude().SessionIds.Contains("cli-3"));
+            Expect(moved != null && moved.Folder == "b" && moved.Claude().HostId == "local_R", "resumed in another marked folder: a new item with that folder");
             rig.NoProblems();
         }
 
@@ -742,8 +742,8 @@ namespace Pult.Tests
             Expect(rig.Broker.Hub.All().Count == 0, "unmarked folder stays on the pc");
             MoveMeta(rig, "local_U", "cli-2", "cli-1", "C:\\work\\b");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-2", "C:\\work\\b", "local_U", null, "source", "resume"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            ThreadState joined = rig.Broker.Hub.All().FirstOrDefault(t => t.SessionIds.Contains("cli-2"));
-            Expect(joined != null && joined.Folder == "b" && joined.HostId == "local_U", "moved into a marked folder: joins the session");
+            ThreadState joined = rig.Broker.Hub.All().FirstOrDefault(t => t.Claude().SessionIds.Contains("cli-2"));
+            Expect(joined != null && joined.Folder == "b" && joined.Claude().HostId == "local_U", "moved into a marked folder: joins the session");
             rig.NoProblems();
         }
 
@@ -757,7 +757,7 @@ namespace Pult.Tests
             Rig.Append(transcript, Rig.UserLine("q2", "после разрыва", DateTime.UtcNow));
             rig.Broker.EndSession();
             int feeds = rig.Relay.Sent("feed").Count;
-            rig.Broker.Hub.Sync(state);
+            rig.Broker.Claude().Threads.Sync(state);
             Expect(rig.Relay.Sent("feed").Count == feeds, "a thread of an ended session is not read or sent");
         }
 
@@ -768,7 +768,7 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("SessionStart", "cli-1", "C:\\work\\proj", "local_Z", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             File.Delete(Path.Combine(rig.Meta, "local_Z.json"));
             rig.Broker.Handle(rig.Event("SessionStart", "cli-2", "C:\\work\\proj", "local_Z", null, "source", "clear"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.All()[0].SessionIds.Contains("cli-2"), "continuation without metadata keeps the item");
+            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.All()[0].Claude().SessionIds.Contains("cli-2"), "continuation without metadata keeps the item");
         }
 
         public static void P43SessionOfAnotherHostDoesNotMoveThread()
@@ -778,7 +778,7 @@ namespace Pult.Tests
             rig.Broker.Handle(rig.Event("SessionStart", "cli-x", "C:\\work\\a", "local_X", null, "source", "startup"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             MoveMeta(rig, "local_Y", "cli-y", "cli-2", "C:\\work\\b");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-2", "C:\\work\\a", "local_X", null, "source", "resume"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
-            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.All()[0].SessionIds.Contains("cli-2"), "metadata of another host do not move the thread");
+            Expect(rig.Broker.Hub.All().Count == 1 && rig.Broker.Hub.All()[0].Claude().SessionIds.Contains("cli-2"), "metadata of another host do not move the thread");
         }
 
         public static void P44PhoneTextsAndCallIdsSurviveRestart()
@@ -786,13 +786,13 @@ namespace Pult.Tests
             var rig = new Rig(5);
             rig.Start("s-pt2", "C:\\work\\demo", null);
             ThreadState state = rig.Broker.Hub.All()[0];
-            rig.Broker.Hub.NotePhoneText(state, "ответ с телефона", "r9");
+            rig.Broker.Claude().Threads.NotePhoneText(state, "ответ с телефона", "r9");
             state.CallIds["toolu_1"] = "c1-abc";
             rig.Broker.Hub.Persist(state);
             rig.Broker.Stop();
             Broker restarted = rig.Create(true);
             ThreadState loaded = restarted.Hub.Find(state.Id);
-            Expect(loaded.PhoneTexts.Count == 1 && loaded.PhoneTexts[0].RequestId == "r9", "phone texts survive a restart");
+            Expect(loaded.Claude().PhoneTexts.Count == 1 && loaded.Claude().PhoneTexts[0].RequestId == "r9", "phone texts survive a restart");
             Expect(loaded.CallIds.ContainsKey("toolu_1") && loaded.CallIds["toolu_1"] == "c1-abc", "call ids survive a restart");
             restarted.Stop();
         }

@@ -3,8 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Pult
 {
@@ -65,7 +65,7 @@ namespace Pult
                 context.NewUuids.Add(uuid);
                 context.Candidates++;
                 if (Json.Bool(record, "isSidechain")) continue;
-                long at = (long)(time - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                long at = FeedEntry.Seconds(time);
                 context.PendingAt = at;
                 if (type == "user") ReadUser(record, at, context);
                 else if (type == "assistant") ReadAssistant(record, at, context);
@@ -107,7 +107,7 @@ namespace Pult
             if (originKind != null && originKind != "human") return;
             if (Json.Bool(record, "isCompactSummary"))
             {
-                Emit(context, Notice(CompactNotice, at));
+                Emit(context, FeedEntry.Notice(CompactNotice, at));
                 return;
             }
             if (Json.Bool(record, "isVisibleInTranscriptOnly")) return;
@@ -118,7 +118,7 @@ namespace Pult
                     string body = text.Substring(StopFeedbackPrefix.Length);
                     if (body.StartsWith("\r\n", StringComparison.Ordinal)) body = body.Substring(2);
                     else if (body.StartsWith("\n", StringComparison.Ordinal)) body = body.Substring(1);
-                    Emit(context, UserEntry(body, at, TakePhoneText(context, body)));
+                    Emit(context, FeedEntry.User(body, at, TakePhoneText(context, body)));
                     return;
                 }
                 if (meta) return;
@@ -137,8 +137,8 @@ namespace Pult
                 var block = item as Dictionary<string, object>;
                 string blockType = Json.String(block, "type");
                 if (blockType == "text") AddText(Json.String(block, "text") ?? "", at, context);
-                else if (blockType == "tool_result") Emit(context, ToolResult(block, at, context));
-                else if (blockType == "image" || blockType == "document") Emit(context, Notice(AttachmentNotice, at));
+                else if (blockType == "tool_result") Emit(context, FeedEntry.ToolResult(CallIds.Map(context.CallIds, Json.String(block, "tool_use_id")), ResultText(Json.Value(block, "content")), Json.Bool(block, "is_error"), at));
+                else if (blockType == "image" || blockType == "document") Emit(context, FeedEntry.Notice(AttachmentNotice, at));
                 else context.PendingUnrecognized++;
             }
         }
@@ -153,12 +153,12 @@ namespace Pult
                 Emit(context, PeerEntry(peer.Groups[1].Value, peer.Groups[2].Value.Trim(), at, context, null));
                 return;
             }
-            if (trimmed == InterruptedForToolUse) Emit(context, Notice("Запрос прерван на ПК", at));
-            else if (trimmed == Interrupted) Emit(context, Notice("Ход прерван на ПК", at));
-            else Emit(context, UserEntry(text, at, null));
+            if (trimmed == InterruptedForToolUse) Emit(context, FeedEntry.Notice("Запрос прерван на ПК", at));
+            else if (trimmed == Interrupted) Emit(context, FeedEntry.Notice("Ход прерван на ПК", at));
+            else Emit(context, FeedEntry.User(text, at, null));
         }
 
-        private static PhoneText TakePhoneText(AdapterContext context, string body)
+        private static string TakePhoneText(AdapterContext context, string body)
         {
             string wanted = body.Trim();
             for (int i = 0; i < context.PhoneTexts.Count; i++)
@@ -167,22 +167,10 @@ namespace Pult
                 {
                     PhoneText found = context.PhoneTexts[i];
                     context.PhoneTexts.RemoveRange(0, i + 1);
-                    return found;
+                    return found.RequestId;
                 }
             }
             return null;
-        }
-
-        private static Dictionary<string, object> UserEntry(string text, long at, PhoneText phone)
-        {
-            var entry = new Dictionary<string, object> { { "kind", "user" }, { "at", at } };
-            SetText(entry, "text", text, FeedLimits.TextLimit);
-            if (phone != null)
-            {
-                entry["via"] = "phone";
-                entry["request_id"] = phone.RequestId;
-            }
-            return Finish(entry);
         }
 
         private static Dictionary<string, object> PeerEntry(string from, string body, long at, AdapterContext context, string name)
@@ -190,17 +178,10 @@ namespace Pult
             string[] who = context.PeerResolver(from);
             var entry = new Dictionary<string, object> { { "kind", "peer" }, { "at", at }, { "direction", "in" } };
             string title = who != null && who.Length > 0 && !string.IsNullOrWhiteSpace(who[0]) && who[0] != "…" ? who[0] : string.IsNullOrWhiteSpace(name) ? "…" : name;
-            SetText(entry, "peer_title", new string(title.Select(c => c == '\n' || c == '\r' ? ' ' : c).ToArray()).Trim(), 120);
-            SetText(entry, "text", body, FeedLimits.TextLimit);
+            FeedEntry.SetText(entry, "peer_title", new string(title.Select(c => c == '\n' || c == '\r' ? ' ' : c).ToArray()).Trim(), 120);
+            FeedEntry.SetText(entry, "text", body, FeedLimits.TextLimit);
             if (who != null && who.Length > 1 && StrictJson.IsIdentifier(who[1])) entry["peer"] = who[1];
-            return Finish(entry);
-        }
-
-        private static Dictionary<string, object> Notice(string text, long at)
-        {
-            var entry = new Dictionary<string, object> { { "kind", "notice" }, { "at", at } };
-            SetText(entry, "text", text, FeedLimits.NoticeLimit);
-            return entry;
+            return FeedEntry.Finish(entry);
         }
 
         private static void ReadAssistant(Dictionary<string, object> record, long at, AdapterContext context)
@@ -219,46 +200,17 @@ namespace Pult
                 {
                     string text = Json.String(block, "text") ?? "";
                     if (text.Trim().Length == 0) continue;
-                    var entry = new Dictionary<string, object> { { "kind", "assistant" }, { "at", at } };
-                    SetText(entry, "text", text, FeedLimits.TextLimit);
-                    Emit(context, Finish(entry));
+                    Emit(context, FeedEntry.Assistant(text, at));
                 }
                 else if (blockType == "thinking" || blockType == "redacted_thinking") continue;
-                else if (blockType == "tool_use") Emit(context, ToolCall(block, at, context));
+                else if (blockType == "tool_use")
+                {
+                    string tool = Json.String(block, "name") ?? "";
+                    object input = Json.Value(block, "input");
+                    Emit(context, FeedEntry.ToolCall(CallIds.Map(context.CallIds, Json.String(block, "id")), tool, ToolInputs.Summary(tool, input), input, at));
+                }
                 else context.PendingUnrecognized++;
             }
-        }
-
-        private static Dictionary<string, object> ToolCall(Dictionary<string, object> block, long at, AdapterContext context)
-        {
-            string tool = Json.String(block, "name") ?? "";
-            object input = Json.Value(block, "input");
-            var entry = new Dictionary<string, object>
-            {
-                { "kind", "tool_call" },
-                { "at", at },
-                { "call", CallId(Json.String(block, "id"), context) },
-            };
-            SetText(entry, "tool", tool, 64);
-            SetText(entry, "summary", ToolInputs.Summary(tool, input), ToolInputs.SummaryLimit);
-            bool cut;
-            Dictionary<string, object> trimmed = ToolInputs.Trim(input, out cut);
-            if (trimmed != null) entry["input"] = trimmed;
-            if (cut) entry["truncated"] = true;
-            return Finish(entry);
-        }
-
-        private static Dictionary<string, object> ToolResult(Dictionary<string, object> block, long at, AdapterContext context)
-        {
-            var entry = new Dictionary<string, object>
-            {
-                { "kind", "tool_result" },
-                { "at", at },
-                { "call", CallId(Json.String(block, "tool_use_id"), context) },
-                { "error", Json.Bool(block, "is_error") }
-            };
-            SetText(entry, "output", ResultText(Json.Value(block, "content")), FeedLimits.OutputLimit);
-            return Finish(entry);
         }
 
         private static string ResultText(object content)
@@ -276,32 +228,6 @@ namespace Pult
                 result.Append(Json.String(block, "text"));
             }
             return result.ToString();
-        }
-
-        private static string CallId(string original, AdapterContext context)
-        {
-            if (StrictJson.IsIdentifier(original)) return original;
-            string key = original ?? "";
-            string mapped;
-            if (!context.CallIds.TryGetValue(key, out mapped))
-            {
-                mapped = "c" + (context.CallIds.Count + 1).ToString(CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                context.CallIds[key] = mapped;
-            }
-            return mapped;
-        }
-
-        private static void SetText(Dictionary<string, object> entry, string field, string text, int limit)
-        {
-            string cut = MessageRules.Cut(text, limit);
-            entry[field] = cut;
-            if (cut != text) entry["truncated"] = true;
-        }
-
-        private static Dictionary<string, object> Finish(Dictionary<string, object> entry)
-        {
-            FeedLimits.Fit(entry);
-            return entry;
         }
     }
 }

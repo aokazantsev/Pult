@@ -61,7 +61,7 @@ namespace Pult.Tests
 
         public Broker Create(bool restored)
         {
-            var broker = new Broker(Relay, TimeSpan.FromSeconds(Wait), 20, new DesktopSessions(Meta, TimeSpan.Zero), State, 0, 0);
+            var broker = ClaudeBroker.Create(Relay, TimeSpan.FromSeconds(Wait), 20, new DesktopSessions(Meta, TimeSpan.Zero), State, 0, 0);
             broker.BeginSession(Pair, PairedAt, Folders, restored);
             return broker;
         }
@@ -234,13 +234,13 @@ namespace Pult.Tests
         public static void ThreadOutsideFoldersStaysOnPc()
         {
             var rig = new Rig(5);
-            DateTime before = rig.Broker.LastHookUtc;
+            DateTime before = rig.Broker.LastEventUtc;
             Thread.Sleep(30);
             var channel = new FakeChannel(HookAck.Taken);
             rig.Broker.Handle(rig.Event("PermissionRequest", "s-x", "D:\\other\\place", null, null, "tool_name", "Bash", "tool_input", new Dictionary<string, object> { { "command", "ls" } }), TimeSpan.FromSeconds(10), channel);
             Expect(string.IsNullOrEmpty(channel.Output) && channel.Deliveries == 1, "released at once");
             Expect(rig.Relay.Log.Count == 0, "nothing about a thread outside the marked folders reaches the phone");
-            Expect(rig.Broker.LastHookUtc == before, "events of other threads do not move the idle clock");
+            Expect(rig.Broker.LastEventUtc == before, "events of other threads do not move the idle clock");
         }
 
         public static void ChildThreadShowsParentAsUnknown()
@@ -279,7 +279,7 @@ namespace Pult.Tests
             string original = Json.String(rig.Relay.Sent("thread")[0], "thread");
             rig.Broker.Handle(rig.Event("SessionStart", "cli-2", "C:\\work\\proj", "local_H", null, "source", "resume"), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Relay.Sent("thread").All(t => Json.String(t, "thread") == original), "new agent session of the same desktop thread is the same item");
-            Expect(rig.Broker.Hub.Find(original).SessionIds.Contains("cli-2"), "resumed agent session joins the item");
+            Expect(rig.Broker.Hub.Find(original).Claude().SessionIds.Contains("cli-2"), "resumed agent session joins the item");
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-2", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             rig.Broker.Handle(rig.Event("PostToolUse", "cli-1", "C:\\work\\proj", "local_H", null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             Expect(rig.Relay.Sent("thread").All(t => Json.String(t, "thread") == original), "old agent id still maps to the item");
@@ -454,7 +454,7 @@ namespace Pult.Tests
             rig.Broker.OnPhoneMessage(new Dictionary<string, object> { { "type", "permission_response" }, { "request_id", handedId }, { "decision", "allow" } });
             Expect(handedChannel.WaitReached(3000), "the decision reached the hook channel");
             var fresh = new FakeRelay();
-            var restarted = new Broker(fresh, TimeSpan.FromSeconds(30), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
+            var restarted = ClaudeBroker.Create(fresh, TimeSpan.FromSeconds(30), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
             restarted.BeginSession(rig.Pair, rig.PairedAt, rig.Folders, true);
             Dictionary<string, string> outcomes = fresh.Sent("resolved").ToDictionary(m => Json.String(m, "request_id"), m => Json.String(m, "outcome"));
             Expect(outcomes[openId] == Outcome.Expired, "decision not handed to the hook: expired");
@@ -486,7 +486,7 @@ namespace Pult.Tests
             rig.Broker.Stop();
 
             var fresh = new FakeRelay();
-            var restarted = new Broker(fresh, TimeSpan.FromSeconds(5), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
+            var restarted = ClaudeBroker.Create(fresh, TimeSpan.FromSeconds(5), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
             restarted.BeginSession(rig.Pair, rig.PairedAt, rig.Folders, true);
             Rig.Append(transcript, Rig.UserLine("a3", "Третье", now));
             restarted.Handle(rig.Event("PostToolUse", "s-f", "C:\\work\\demo", null, transcript), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
@@ -512,9 +512,9 @@ namespace Pult.Tests
             rig.Broker.Stop();
             Directory.Delete(Path.Combine(rig.State, "state-" + rig.Pair), true);
             var fresh = new FakeRelay();
-            var restarted = new Broker(fresh, TimeSpan.FromSeconds(5), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
+            var restarted = ClaudeBroker.Create(fresh, TimeSpan.FromSeconds(5), 20, new DesktopSessions(rig.Meta, TimeSpan.Zero), rig.State, 0, 0);
             restarted.BeginSession(rig.Pair, rig.PairedAt, rig.Folders, true);
-            restarted.Hub.RememberStart(rig.Event("SessionStart", "s-l", "C:\\work\\demo", null, null, "source", "startup"));
+            restarted.Claude().Threads.RememberStart(rig.Event("SessionStart", "s-l", "C:\\work\\demo", null, null, "source", "startup"));
             restarted.Handle(rig.Event("PostToolUse", "s-l", "C:\\work\\demo", null, null), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
             string newId = Json.String(fresh.Sent("thread")[0], "thread");
             Expect(newId != oldId, "a thread whose state is lost gets a new identifier");
@@ -686,7 +686,7 @@ namespace Pult.Tests
         public static void HelloWithinOneSecondsMakesOneSnapshot()
         {
             var relay = new FakeRelay();
-            var broker = new Broker(relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), Path.GetTempPath(), 0, 150);
+            var broker = ClaudeBroker.Create(relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), Path.GetTempPath(), 0, 150);
             broker.BeginSession("pair-" + Guid.NewGuid().ToString("N").Substring(0, 8), DateTime.UtcNow.AddHours(-1), new List<string> { "C:\\work" }, false);
             for (int i = 0; i < 4; i++)
             {
@@ -800,7 +800,7 @@ namespace Pult.Tests
         public static void ChoiceNotAnswerableIsAGhostCard()
         {
             var rig = new Rig(0.4);
-            rig.Broker.ChoiceDelivery = false;
+            rig.Broker.Claude().ChoiceDelivery = false;
             rig.Start("s-g", "C:\\work\\demo", null);
             rig.Hello("choice");
             var channel = new FakeChannel(HookAck.Taken);
@@ -818,7 +818,7 @@ namespace Pult.Tests
             Expect(!(bool)rig.LastThread("…")["pc_dialog"], "the mark is removed after the answer on the PC");
 
             var expiring = new Rig(0.3);
-            expiring.Broker.ChoiceDelivery = false;
+            expiring.Broker.Claude().ChoiceDelivery = false;
             expiring.Start("s-g", "C:\\work\\demo", null);
             expiring.Hello("choice");
             expiring.Broker.Handle(Question(expiring, "s-g", null, null), TimeSpan.FromSeconds(10), new FakeChannel(HookAck.Taken));
@@ -826,7 +826,7 @@ namespace Pult.Tests
             expiring.Broker.Tick();
             Expect(Json.String(expiring.Relay.Sent("resolved")[0], "outcome") == Outcome.Expired, "no answer for the whole wait: expired");
             var modePc = new Rig(5);
-            modePc.Broker.ChoiceDelivery = false;
+            modePc.Broker.Claude().ChoiceDelivery = false;
             modePc.Start("s-g", "C:\\work\\demo", null);
             modePc.Hello("choice");
             modePc.Broker.Handle(Question(modePc, "s-g", null, null), TimeSpan.FromSeconds(10), new FakeChannel(HookAck.Taken));

@@ -10,18 +10,18 @@ namespace Pult
         {
             if (!Json.Bool(request, "answerable")) return "not answerable";
             var questions = new Dictionary<string, Dictionary<string, object>>();
-            foreach (object item in Items(Json.Value(request, "questions"))) questions[Json.String((Dictionary<string, object>)item, "id")] = (Dictionary<string, object>)item;
+            foreach (object item in Json.Items(request, "questions")) questions[Json.String((Dictionary<string, object>)item, "id")] = (Dictionary<string, object>)item;
             var answered = new HashSet<string>();
-            foreach (object item in Items(Json.Value(response, "answers")))
+            foreach (object item in Json.Items(response, "answers"))
             {
                 var answer = (Dictionary<string, object>)item;
                 string questionId = Json.String(answer, "question");
                 Dictionary<string, object> question;
                 if (!questions.TryGetValue(questionId, out question) || !answered.Add(questionId)) return "unknown or repeated question";
                 var options = new HashSet<string>();
-                foreach (object option in Items(Json.Value(question, "options"))) options.Add(Json.String((Dictionary<string, object>)option, "id"));
+                foreach (object option in Json.Items(question, "options")) options.Add(Json.String((Dictionary<string, object>)option, "id"));
                 var selected = new List<string>();
-                foreach (object id in Items(Json.Value(answer, "selected"))) selected.Add((string)id);
+                foreach (object id in Json.Items(answer, "selected")) selected.Add((string)id);
                 if (new HashSet<string>(selected).Count != selected.Count) return "bad selection";
                 foreach (string id in selected)
                 {
@@ -45,25 +45,25 @@ namespace Pult
 
         public static Dictionary<string, object> UpdatedInput(Dictionary<string, object> toolInput, Dictionary<string, object> request, Dictionary<string, object> response)
         {
-            var original = new List<object>(Items(Json.Value(toolInput, "questions")));
+            var original = new List<object>(Json.Items(toolInput, "questions"));
             var byQuestion = new Dictionary<string, Dictionary<string, object>>();
-            foreach (object item in Items(Json.Value(response, "answers"))) byQuestion[Json.String((Dictionary<string, object>)item, "question")] = (Dictionary<string, object>)item;
+            foreach (object item in Json.Items(response, "answers")) byQuestion[Json.String((Dictionary<string, object>)item, "question")] = (Dictionary<string, object>)item;
             var answers = new Dictionary<string, object>();
             int number = 0;
-            foreach (object item in Items(Json.Value(request, "questions")))
+            foreach (object item in Json.Items(request, "questions"))
             {
                 var question = (Dictionary<string, object>)item;
                 var source = (Dictionary<string, object>)original[number++];
-                var sourceOptions = new List<object>(Items(Json.Value(source, "options")));
+                var sourceOptions = new List<object>(Json.Items(source, "options"));
                 Dictionary<string, object> answer = byQuestion[Json.String(question, "id")];
                 var labels = new Dictionary<string, string>();
                 int optionNumber = 0;
-                foreach (object option in Items(Json.Value(question, "options")))
+                foreach (object option in Json.Items(question, "options"))
                 {
                     labels[Json.String((Dictionary<string, object>)option, "id")] = Json.String((Dictionary<string, object>)sourceOptions[optionNumber++], "label");
                 }
                 var parts = new List<string>();
-                foreach (object id in Items(Json.Value(answer, "selected"))) parts.Add(labels[(string)id]);
+                foreach (object id in Json.Items(answer, "selected")) parts.Add(labels[(string)id]);
                 string other = Json.String(answer, "other");
                 if (other != null) parts.Add(other.Trim());
                 answers[Json.String(source, "question")] = string.Join(", ", parts.ToArray());
@@ -71,19 +71,6 @@ namespace Pult
             var updated = new Dictionary<string, object>(toolInput);
             updated["answers"] = answers;
             return updated;
-        }
-
-        private static IEnumerable<object> Items(object value)
-        {
-            var array = value as object[];
-            if (array != null) return array;
-            var list = value as System.Collections.IList;
-            var result = new List<object>();
-            if (list != null)
-            {
-                foreach (object item in list) result.Add(item);
-            }
-            return result;
         }
     }
 }

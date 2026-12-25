@@ -14,7 +14,7 @@ namespace Pult
 {
     internal sealed class TrayApplication : ApplicationContext, ISessionListener
     {
-        private const int BrokerPollMs = 200;
+        private const int HookPollMs = 200;
         private const int CommandPollMs = 200;
         public const int PairPatienceSeconds = 60;
         public const int UnpairPatienceSeconds = 60;
@@ -52,13 +52,13 @@ namespace Pult
             ServicePointManager.Expect100Continue = false;
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             ThreadPool.QueueUserWorkItem(state => sessions.Warm());
-            broker = new Broker(relay, TimeSpan.FromSeconds(settings.WaitSeconds), BrokerPollMs, sessions, UserDataPaths.Directory, Broker.DefaultTickMs, Broker.DefaultSnapshotDelayMs);
-            broker.ChoiceDelivery = settings.ChoiceDelivery;
+            broker = new Broker(relay, UserDataPaths.Directory, Broker.DefaultTickMs, Broker.DefaultSnapshotDelayMs);
+            var claude = new ClaudeCode(broker, sessions, TimeSpan.FromSeconds(settings.WaitSeconds), HookPollMs) { ChoiceDelivery = settings.ChoiceDelivery };
             PairRecord.Delete(UserDataPaths.File("processed-ids.txt"));
             string secret = HookSecret.LoadOrCreate();
             if (secret != null)
             {
-                listener = new HookListener(settings.HookPort, secret, broker);
+                listener = new HookListener(settings.HookPort, secret, claude);
                 listener.StateChanged += () => Post(() => listenerItem.Text = ListenerText(settings.HookPort));
                 listener.Start();
                 listenerItem.Text = ListenerText(settings.HookPort);
@@ -221,7 +221,7 @@ namespace Pult
         {
             AppSettings current = AppSettings.Load();
             if (!current.ReadFailed) settings.Server = current.Server;
-            var form = new PairingForm(settings, StartClient, sessions, request);
+            var form = new PairingForm(settings, StartClient, broker, request);
             pairingForm = form;
             form.FormClosed += (sender, e) =>
             {
@@ -280,7 +280,7 @@ namespace Pult
             RelayClient client = active;
             if (client == null || unpairing) return;
             int idle = client.Session.IdleSeconds;
-            if (DateTime.UtcNow - broker.LastHookUtc < TimeSpan.FromSeconds(idle)) return;
+            if (DateTime.UtcNow - broker.LastEventUtc < TimeSpan.FromSeconds(idle)) return;
             AppLog.Append("pair " + client.Session.Pair + ": no thread events for " + idle + " s");
             EndActive(client, "idle", EndText("idle", "pc", idle));
         }
@@ -556,7 +556,7 @@ namespace Pult
             report["paired_at"] = session.PairedAtUtc == DateTime.MinValue ? null : session.PairedAtUtc.ToLocalTime().ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
             report["folders"] = new List<string>(session.Folders);
             report["idle_seconds"] = session.IdleSeconds;
-            report["idle_left_seconds"] = Math.Max(0, session.IdleSeconds - (int)(DateTime.UtcNow - broker.LastHookUtc).TotalSeconds);
+            report["idle_left_seconds"] = Math.Max(0, session.IdleSeconds - (int)(DateTime.UtcNow - broker.LastEventUtc).TotalSeconds);
             report["connected"] = client.Connected;
             report["server_problem"] = client.ServerProblem;
             report["phone_compatible"] = client.PhoneCompatible;

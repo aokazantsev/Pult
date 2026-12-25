@@ -27,23 +27,23 @@ namespace Pult
         private readonly object gate = new object();
         private readonly int port;
         private readonly string secret;
-        private readonly Broker broker;
+        private readonly ClaudeCode claude;
         private readonly int retryIntervalMs;
         private readonly int retryLimitMs;
         private TcpListener listener;
         private volatile HookListenerState state = HookListenerState.Stopped;
         private volatile bool stopped;
 
-        public HookListener(int port, string secret, Broker broker)
-            : this(port, secret, broker, DefaultRetryIntervalMs, DefaultRetryLimitMs)
+        public HookListener(int port, string secret, ClaudeCode claude)
+            : this(port, secret, claude, DefaultRetryIntervalMs, DefaultRetryLimitMs)
         {
         }
 
-        public HookListener(int port, string secret, Broker broker, int retryIntervalMs, int retryLimitMs)
+        public HookListener(int port, string secret, ClaudeCode claude, int retryIntervalMs, int retryLimitMs)
         {
             this.port = port;
             this.secret = secret;
-            this.broker = broker;
+            this.claude = claude;
             this.retryIntervalMs = retryIntervalMs;
             this.retryLimitMs = retryLimitMs;
         }
@@ -215,7 +215,7 @@ namespace Pult
                     }
                     var hookEvent = new HookEvent(Json.Object(request, "event"), Json.Object(request, "env"));
                     long limitMs = Json.Long(request, "limit_ms", (long)DefaultHookLimit.TotalMilliseconds);
-                    broker.Handle(hookEvent, TimeSpan.FromMilliseconds(limitMs), new HookChannel(line));
+                    claude.Handle(hookEvent, TimeSpan.FromMilliseconds(limitMs), new HookChannel(line));
                 }
                 catch (IOException)
                 {

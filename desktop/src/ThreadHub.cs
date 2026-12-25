@@ -9,35 +9,22 @@ namespace Pult
     {
         public const int MaxThreads = 100;
         public const string RestartNotice = "Pult на ПК перезапущен, часть ленты потеряна";
-        private const int NegativeLimit = 1000;
-        private const int StartCwdLimit = 2000;
-        private const int PhoneTextLimit = 20;
-        private const long EventReadBytes = TranscriptCursor.ChunkBytes;
-        private const long TickReadBytes = 2 * TranscriptCursor.ChunkBytes;
-        private const long RequestReadBytes = 32 * TranscriptCursor.ChunkBytes;
 
         private readonly object gate;
         private readonly IRelay relay;
-        private readonly DesktopSessions sessions;
         private readonly string stateRoot;
         private readonly Dictionary<string, ThreadState> byId = new Dictionary<string, ThreadState>(StringComparer.Ordinal);
-        private readonly Dictionary<string, ThreadState> byHost = new Dictionary<string, ThreadState>(StringComparer.Ordinal);
-        private readonly Dictionary<string, ThreadState> bySession = new Dictionary<string, ThreadState>(StringComparer.Ordinal);
-        private readonly HashSet<string> negative = new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> issued = new HashSet<string>(StringComparer.Ordinal);
-        private readonly Dictionary<string, string> startCwds = new Dictionary<string, string>(StringComparer.Ordinal);
-        private readonly HashSet<string> continued = new HashSet<string>(StringComparer.Ordinal);
         private bool active;
         private string pair;
         private DateTime pairedAtUtc;
         private List<string> folders = new List<string>();
         private bool stateLost;
+        private bool restoring;
 
-        public ThreadHub(object gate, IRelay relay, DesktopSessions sessions, string stateRoot)
+        public ThreadHub(object gate, IRelay relay, string stateRoot)
         {
             this.gate = gate;
             this.relay = relay;
-            this.sessions = sessions;
             this.stateRoot = stateRoot;
         }
 
@@ -56,6 +43,22 @@ namespace Pult
             get
             {
                 lock (gate) return pair;
+            }
+        }
+
+        public DateTime PairedAtUtc
+        {
+            get
+            {
+                lock (gate) return pairedAtUtc;
+            }
+        }
+
+        public IList<string> Folders
+        {
+            get
+            {
+                lock (gate) return folders;
             }
         }
 
@@ -79,6 +82,7 @@ namespace Pult
                 pairedAtUtc = pairedAt;
                 folders = new List<string>(marked);
                 stateLost = false;
+                restoring = restored;
                 if (!restored) return;
                 Dictionary<string, object> session = StateFiles.Read(SessionFile);
                 if (session == null)
@@ -86,14 +90,39 @@ namespace Pult
                     stateLost = true;
                     AppLog.Append("session state of " + pairId + " is missing: threads start over");
                     DropThreadFiles();
-                    return;
+                    restoring = false;
                 }
-                foreach (string uuid in StateFiles.ReadLines(Path.Combine(SessionDirectory, "uuids.txt"))) issued.Add(uuid);
+            }
+        }
+
+        public void RestoreThreads(IList<IAgent> agents)
+        {
+            lock (gate)
+            {
+                if (!restoring) return;
                 foreach (string file in Directory.GetFiles(SessionDirectory, "thread-*.json"))
                 {
-                    ThreadState state = ThreadState.FromStorage(StateFiles.Read(file));
-                    if (state != null) Register(state);
+                    Dictionary<string, object> saved = StateFiles.Read(file);
+                    ThreadState state = ThreadState.FromStorage(saved);
+                    if (state == null) continue;
+                    foreach (IAgent agent in agents)
+                    {
+                        if (!agent.Restore(state, saved)) continue;
+                        Register(state);
+                        break;
+                    }
                 }
+                restoring = false;
+            }
+        }
+
+        public void NoteLostState(ThreadState state)
+        {
+            lock (gate)
+            {
+                if (!stateLost) return;
+                PushThread(state);
+                AppendEntries(state, new List<Dictionary<string, object>> { FeedEntry.Notice(RestartNotice, FeedEntry.Seconds(DateTime.UtcNow)) });
             }
         }
 
@@ -127,23 +156,6 @@ namespace Pult
             }
         }
 
-        public void RememberStart(HookEvent hookEvent)
-        {
-            if (hookEvent.Name != "SessionStart" || hookEvent.SessionId.Length == 0) return;
-            lock (gate)
-            {
-                if (hookEvent.Source == "startup")
-                {
-                    if (string.IsNullOrEmpty(hookEvent.Cwd)) return;
-                    if (startCwds.Count >= StartCwdLimit) startCwds.Clear();
-                    startCwds[hookEvent.SessionId] = hookEvent.Cwd;
-                    return;
-                }
-                if (continued.Count >= StartCwdLimit) continued.Clear();
-                continued.Add(hookEvent.SessionId);
-            }
-        }
-
         public ThreadState Find(string threadId)
         {
             lock (gate)
@@ -156,146 +168,6 @@ namespace Pult
         public List<ThreadState> All()
         {
             lock (gate) return byId.Values.ToList();
-        }
-
-        public ThreadState Admit(HookEvent hookEvent)
-        {
-            lock (gate)
-            {
-                if (!active || hookEvent.SessionId.Length == 0) return null;
-                string host = hookEvent.HostSessionId;
-                ThreadState state;
-                if (bySession.TryGetValue(hookEvent.SessionId, out state))
-                {
-                    if (host != null && state.HostId == null && !byHost.ContainsKey(host) && sessions != null && sessions.Owns(host, hookEvent.SessionId))
-                    {
-                        state.HostId = host;
-                        state.DesktopApp = true;
-                        byHost[host] = state;
-                        Persist(state);
-                    }
-                    return state;
-                }
-                if (negative.Contains(hookEvent.SessionId)) return null;
-                if (host != null && byHost.TryGetValue(host, out state))
-                {
-                    if (!ContinuesHost(host, hookEvent.SessionId))
-                    {
-                        host = null;
-                    }
-                    else
-                    {
-                        string moved = MovedFolder(host, hookEvent.SessionId, state);
-                        if (moved == null)
-                        {
-                            bySession[hookEvent.SessionId] = state;
-                            state.SessionIds.Add(hookEvent.SessionId);
-                            return state;
-                        }
-                        if (moved.Length == 0)
-                        {
-                            if (negative.Count >= NegativeLimit) negative.Clear();
-                            negative.Add(hookEvent.SessionId);
-                            return null;
-                        }
-                        state.HostId = null;
-                        Persist(state);
-                    }
-                }
-                DesktopMeta meta = host == null ? (sessions == null ? null : sessions.Find(null, hookEvent.SessionId)) : HostMeta(host, hookEvent.SessionId);
-                if (host != null && meta != null && !string.IsNullOrEmpty(meta.CliSessionId) && !ContinuesHost(host, hookEvent.SessionId))
-                {
-                    host = null;
-                    meta = sessions.Find(null, hookEvent.SessionId);
-                }
-                if (hookEvent.HostSessionId != null && host == null) AppLog.Append("session " + hookEvent.SessionId + " runs inside desktop thread " + hookEvent.HostSessionId + ": separate thread");
-                string marked = ResolveFolder(hookEvent, meta);
-                if (marked == null)
-                {
-                    if (negative.Count >= NegativeLimit) negative.Clear();
-                    negative.Add(hookEvent.SessionId);
-                    return null;
-                }
-                if (!MakeRoom()) return null;
-                state = new ThreadState
-                {
-                    Id = Base64Url.Encode(PairCrypto.RandomBytes(16)),
-                    Folder = FolderMembership.NameOf(marked),
-                    HostId = host ?? (meta == null ? null : meta.LocalId),
-                    DesktopApp = host != null,
-                    LastEventTicks = DateTime.UtcNow.Ticks
-                };
-                state.SessionIds.Add(hookEvent.SessionId);
-                if (meta != null) state.MetaTitle = meta.Title;
-                state.Title = state.PickTitle();
-                Register(state);
-                AttachRelations(state, meta);
-                Persist(state);
-                if (stateLost)
-                {
-                    PushThread(state);
-                    AppendEntries(state, new List<Dictionary<string, object>> { Notice(RestartNotice) });
-                }
-                return state;
-            }
-        }
-
-        public void ApplyEvent(ThreadState state, HookEvent hookEvent)
-        {
-            lock (gate)
-            {
-                string before = Json.Write(state.ToStorage().Where(p => p.Key != "ring" && p.Key != "last_event" && p.Key != "next_seq").ToDictionary(p => p.Key, p => p.Value));
-                if (!string.IsNullOrEmpty(hookEvent.SessionTitle)) state.EventTitle = hookEvent.SessionTitle;
-                state.LastEventTicks = DateTime.UtcNow.Ticks;
-                if (hookEvent.Name == "Interrupt") state.Interruptions++;
-                hookEvent.InterruptionsBefore = state.Interruptions;
-                string transcript = hookEvent.TranscriptPath;
-                if (!string.IsNullOrEmpty(transcript) && !state.Cursors.Any(c => string.Equals(c.Path, transcript, StringComparison.OrdinalIgnoreCase)))
-                {
-                    state.Cursors.Add(TranscriptCursor.FromTime(transcript, pairedAtUtc));
-                    while (state.Cursors.Count > ThreadState.MaxTranscripts) state.Cursors.RemoveAt(0);
-                }
-                string status = hookEvent.ToolInterrupted ? null : StatusFor(hookEvent.Name);
-                if (status != null)
-                {
-                    state.Status = status;
-                    state.ErrorCode = status == "error" ? MessageRules.Cut(Json.String(hookEvent.Data, "error") ?? "unknown", 64) : null;
-                    if (status == "working" || status == "ended") state.TurnNote = null;
-                }
-                if (hookEvent.Name != "Notification" && hookEvent.Name != "PermissionRequest") state.PcDialog = false;
-                state.Title = state.PickTitle();
-                PushThread(state);
-                long budget = EventReadBytes;
-                SyncLocked(state, ref budget);
-                state.Title = state.PickTitle();
-                PushThread(state);
-                string after = Json.Write(state.ToStorage().Where(p => p.Key != "ring" && p.Key != "last_event" && p.Key != "next_seq").ToDictionary(p => p.Key, p => p.Value));
-                if (after != before) Persist(state);
-            }
-        }
-
-        public void Sync(ThreadState state)
-        {
-            lock (gate)
-            {
-                long budget = RequestReadBytes;
-                SyncLocked(state, ref budget);
-                PushThread(state);
-            }
-        }
-
-        public void SyncAll()
-        {
-            lock (gate)
-            {
-                long budget = TickReadBytes;
-                foreach (ThreadState state in byId.Values.OrderByDescending(t => t.LastEventTicks).ToList())
-                {
-                    if (budget <= 0) break;
-                    if (state.Cursors.Count == 0) continue;
-                    if (SyncLocked(state, ref budget)) PushThread(state);
-                }
-            }
         }
 
         public void SetPcDialog(ThreadState state, bool value)
@@ -329,16 +201,6 @@ namespace Pult
                 state.TurnNote = note;
                 Persist(state);
                 PushThread(state);
-            }
-        }
-
-        public void NotePhoneText(ThreadState state, string text, string requestId)
-        {
-            lock (gate)
-            {
-                state.PhoneTexts.Add(new PhoneText { Text = text, RequestId = requestId });
-                while (state.PhoneTexts.Count > PhoneTextLimit) state.PhoneTexts.RemoveAt(0);
-                Persist(state);
             }
         }
 
@@ -466,44 +328,7 @@ namespace Pult
             return Convert.ToInt64(entry["seq"]);
         }
 
-        private bool SyncLocked(ThreadState state, ref long budget)
-        {
-            if (state.Cursors.Count == 0 || pair == null) return false;
-            var context = new AdapterContext { PairedAtUtc = pairedAtUtc, Issued = issued, CallIds = state.CallIds, PhoneTexts = state.PhoneTexts, PeerResolver = ResolvePeer };
-            foreach (TranscriptCursor cursor in state.Cursors)
-            {
-                while (budget > 0)
-                {
-                    List<string> lines = cursor.ReadNew();
-                    if (cursor.LastReadBytes == 0) break;
-                    budget -= cursor.LastReadBytes;
-                    if (lines.Count > 0) TranscriptAdapter.Parse(lines, context);
-                }
-            }
-            if (context.CustomTitle != null) state.TranscriptTitle = context.CustomTitle;
-            if (state.FirstUser == null && context.FirstUserText != null) state.FirstUser = context.FirstUserText;
-            state.Title = state.PickTitle();
-            if (context.NewUuids.Count > 0) StateFiles.Append(Path.Combine(SessionDirectory, "uuids.txt"), context.NewUuids);
-            if (context.Entries.Count == 0)
-            {
-                if (context.CustomTitle == null) return false;
-                Persist(state);
-                return true;
-            }
-            AppendEntries(state, context.Entries);
-            return true;
-        }
-
-        private string[] ResolvePeer(string localId)
-        {
-            ThreadState other;
-            DesktopMeta meta = sessions == null ? null : sessions.ByLocalId(localId);
-            string title = meta == null ? null : meta.Title;
-            if (byHost.TryGetValue(localId, out other)) return new[] { title ?? other.Title, other.Id };
-            return new[] { title ?? "…", null };
-        }
-
-        private void AppendEntries(ThreadState state, List<Dictionary<string, object>> entries)
+        public void AppendEntries(ThreadState state, List<Dictionary<string, object>> entries)
         {
             foreach (Dictionary<string, object> entry in entries)
             {
@@ -556,39 +381,23 @@ namespace Pult
             relay.SendLive(message);
         }
 
-        private static Dictionary<string, object> Notice(string text)
-        {
-            return new Dictionary<string, object>
-            {
-                { "kind", "notice" },
-                { "at", (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds },
-                { "text", MessageRules.Cut(text, FeedLimits.NoticeLimit) }
-            };
-        }
-
         public void Persist(ThreadState state)
         {
             if (!active || pair == null) return;
             StateFiles.Write(Path.Combine(SessionDirectory, "thread-" + state.Id + ".json"), state.ToStorage());
         }
 
-        private void Register(ThreadState state)
+        public void Register(ThreadState state)
         {
             byId[state.Id] = state;
-            if (state.HostId != null) byHost[state.HostId] = state;
-            foreach (string id in state.SessionIds) bySession[id] = state;
         }
 
         private void Clear()
         {
             byId.Clear();
-            byHost.Clear();
-            bySession.Clear();
-            negative.Clear();
-            issued.Clear();
         }
 
-        private bool MakeRoom()
+        public bool MakeRoom()
         {
             if (byId.Count < MaxThreads) return true;
             ThreadState victim = byId.Values.Where(t => t.Status == "ended" && !HasOpenRequest(t.Id)).OrderBy(t => t.LastEventTicks).FirstOrDefault();
@@ -601,8 +410,7 @@ namespace Pult
         private void Remove(ThreadState victim)
         {
             byId.Remove(victim.Id);
-            if (victim.HostId != null) byHost.Remove(victim.HostId);
-            foreach (string id in victim.SessionIds) bySession.Remove(id);
+            victim.Source.Agent.Forget(victim);
             foreach (ThreadState other in byId.Values)
             {
                 if (other.ParentId != victim.Id && other.ForkThreadId != victim.Id) continue;
@@ -622,104 +430,6 @@ namespace Pult
             {
             }
             AppLog.Append("thread " + victim.Id + " dropped: more than " + MaxThreads + " threads");
-        }
-
-        private DesktopMeta HostMeta(string host, string sessionId)
-        {
-            if (sessions == null) return null;
-            DesktopMeta current = sessions.Find(null, sessionId);
-            return current != null && current.LocalId == host ? current : sessions.ByLocalId(host);
-        }
-
-        private string MovedFolder(string host, string sessionId, ThreadState state)
-        {
-            DesktopMeta meta = HostMeta(host, sessionId);
-            string origin = meta == null ? null : (meta.OriginCwd ?? meta.Cwd);
-            if (origin == null) return null;
-            string marked = FolderMembership.MarkedFolderFor(origin, folders);
-            if (marked == null) return "";
-            return FolderMembership.NameOf(marked) == state.Folder ? null : marked;
-        }
-
-        private bool ContinuesHost(string host, string sessionId)
-        {
-            return continued.Contains(sessionId) || (sessions != null && sessions.Owns(host, sessionId));
-        }
-
-        private string ResolveFolder(HookEvent hookEvent, DesktopMeta meta)
-        {
-            string origin = meta == null ? null : (meta.OriginCwd ?? meta.Cwd);
-            if (origin == null) startCwds.TryGetValue(hookEvent.SessionId, out origin);
-            if (origin != null) return FolderMembership.MarkedFolderFor(origin, folders);
-            return FolderMembership.FromTranscriptDirectory(hookEvent.TranscriptPath, folders);
-        }
-
-        private void AttachRelations(ThreadState state, DesktopMeta meta)
-        {
-            if (meta == null) return;
-            if (!string.IsNullOrEmpty(meta.SpawnedFromLocalId))
-            {
-                ThreadState parent = ParentFor(meta.SpawnedFromLocalId, meta.SpawnedFromTitle);
-                if (parent != null) state.ParentId = parent.Id;
-            }
-            if (!string.IsNullOrEmpty(meta.ForkedFromLocalId))
-            {
-                ThreadState source;
-                byHost.TryGetValue(meta.ForkedFromLocalId, out source);
-                DesktopMeta sourceMeta = sessions.ByLocalId(meta.ForkedFromLocalId);
-                string title = sourceMeta != null && !string.IsNullOrWhiteSpace(sourceMeta.Title) ? sourceMeta.Title : (source == null ? null : source.Title);
-                if (title != null)
-                {
-                    state.ForkTitle = MessageRules.Cut(title.Replace('\n', ' ').Trim(), 120);
-                    if (source != null) state.ForkThreadId = source.Id;
-                }
-            }
-        }
-
-        private ThreadState ParentFor(string localId, string fallbackTitle)
-        {
-            ThreadState parent;
-            if (byHost.TryGetValue(localId, out parent)) return parent;
-            DesktopMeta meta = sessions.ByLocalId(localId);
-            if (meta == null) return null;
-            string marked = FolderMembership.MarkedFolderFor(meta.OriginCwd ?? meta.Cwd, folders);
-            if (marked == null || !MakeRoom()) return null;
-            parent = new ThreadState
-            {
-                Id = Base64Url.Encode(PairCrypto.RandomBytes(16)),
-                Folder = FolderMembership.NameOf(marked),
-                HostId = localId,
-                DesktopApp = true,
-                MetaTitle = string.IsNullOrWhiteSpace(meta.Title) ? fallbackTitle : meta.Title,
-                LastEventTicks = DateTime.UtcNow.Ticks
-            };
-            parent.Title = parent.PickTitle();
-            Register(parent);
-            Persist(parent);
-            PushThread(parent);
-            if (stateLost) AppendEntries(parent, new List<Dictionary<string, object>> { Notice(RestartNotice) });
-            return parent;
-        }
-
-        public static string StatusFor(string eventName)
-        {
-            switch (eventName)
-            {
-                case "SessionStart":
-                case "UserPromptSubmit":
-                case "PostToolUse":
-                case "PostToolUseFailure":
-                    return "working";
-                case "Stop":
-                case "Interrupt":
-                    return "done";
-                case "StopFailure":
-                    return "error";
-                case "SessionEnd":
-                    return "ended";
-                default:
-                    return null;
-            }
         }
     }
 }

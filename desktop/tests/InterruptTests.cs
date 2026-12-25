@@ -100,7 +100,7 @@ namespace Pult.Tests
         public static void ClosesGhost()
         {
             Rig rig = NewRig();
-            rig.Broker.ChoiceDelivery = false;
+            rig.Broker.Claude().ChoiceDelivery = false;
             rig.Hello("choice");
             var option = new Dictionary<string, object> { { "label", "A" } };
             var question = new Dictionary<string, object> { { "question", "Как?" }, { "options", new object[] { option } } };

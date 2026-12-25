@@ -248,9 +248,9 @@ namespace Pult.Tests
 
         private static Broker NewBroker(IRelay relay, double waitSeconds)
         {
-            var broker = new Broker(relay, TimeSpan.FromSeconds(waitSeconds), 20, new DesktopSessions(null), Sandbox, 0, 0);
+            var broker = ClaudeBroker.Create(relay, TimeSpan.FromSeconds(waitSeconds), 20, new DesktopSessions(null), Sandbox, 0, 0);
             broker.BeginSession("pair-" + Guid.NewGuid().ToString("N").Substring(0, 8), DateTime.UtcNow.AddHours(-1), new List<string> { "C:\\work" }, false);
-            broker.Hub.RememberStart(Event("SessionStart", null, "source", "startup"));
+            broker.Claude().Threads.RememberStart(Event("SessionStart", null, "source", "startup"));
             return broker;
         }
 
@@ -435,7 +435,7 @@ namespace Pult.Tests
             Broker broker = NewBroker(relay, 60);
             var channel = new FakeChannel(HookAck.Taken);
             DateTime started = DateTime.UtcNow;
-            Thread thread = Start(broker, Permission("ls", null), channel, Broker.HookMargin.TotalSeconds + 0.3);
+            Thread thread = Start(broker, Permission("ls", null), channel, ClaudeCode.HookMargin.TotalSeconds + 0.3);
             Finish(thread);
             Check(DateTime.UtcNow - started < TimeSpan.FromSeconds(3), "wait not shortened by hook limit");
         }

@@ -160,7 +160,7 @@ namespace Pult.Tests
 
         public static void BuiltMessagesEqualExamples()
         {
-            var hub = new ThreadHub(new object(), new FakeRelay(), new DesktopSessions(null), Path.GetTempPath());
+            var hub = new ThreadHub(new object(), new FakeRelay(), Path.GetTempPath());
             Func<string, string, string, bool, ThreadState> state = (title, folder, status, dialog) => new ThreadState { Id = "t1", Title = title, Folder = folder, Status = status, PcDialog = dialog };
             Func<ThreadState, Dictionary<string, object>> thread = s =>
             {
@@ -191,10 +191,10 @@ namespace Pult.Tests
             SameAsExample("resolved", new Dictionary<string, object> { { "type", "resolved" }, { "request_id", "r1" }, { "outcome", "answered" } });
 
             var relay = new FakeRelay();
-            var broker = new Broker(relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), Path.GetTempPath(), 0, 0);
+            var broker = ClaudeBroker.Create(relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), Path.GetTempPath(), 0, 0);
             broker.BeginSession("pair-" + Guid.NewGuid().ToString("N").Substring(0, 8), DateTime.UtcNow.AddHours(-1), new List<string> { "C:\\work" }, false);
             broker.OnPhoneMessage(new Dictionary<string, object> { { "type", "hello" }, { "protocol", new object[] { 2L } }, { "capabilities", new object[] { "choice" } } });
-            broker.Hub.RememberStart(Event("SessionStart", "startup"));
+            broker.Claude().Threads.RememberStart(Event("SessionStart", "startup"));
             var permissionChannel = new FakeChannel(HookAck.Taken);
             var permission = Event("PermissionRequest", null);
             permission.Data["tool_name"] = "Bash";

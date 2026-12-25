@@ -15,6 +15,7 @@ namespace Pult
         public const string Paired = "paired";
         public const string Rejected = "rejected";
         public const string Failed = "failed";
+        private const int RecentFolders = 8;
         private static readonly TimeSpan ReissueMargin = TimeSpan.FromSeconds(20);
 
         private readonly AppSettings settings;
@@ -39,7 +40,7 @@ namespace Pult
         private string pairedPair;
         private string pairedFingerprint;
 
-        public PairingForm(AppSettings settings, Func<RelaySession, RelayClient> startClient, DesktopSessions sessions, PairRequest request)
+        public PairingForm(AppSettings settings, Func<RelaySession, RelayClient> startClient, IFolderSource folders, PairRequest request)
         {
             this.settings = settings;
             this.startClient = startClient;
@@ -72,7 +73,7 @@ namespace Pult
             folderList.HorizontalScrollbar = true;
             if (request == null || request.Folders.Count == 0)
             {
-                foreach (DesktopMeta meta in sessions.Recent(8)) folderList.Items.Add(meta.OriginCwd ?? meta.Cwd, true);
+                folders.FindFolders(RecentFolders, AddFound);
             }
             else
             {
@@ -338,6 +339,11 @@ namespace Pult
                 if (dialog.ShowDialog(this) != DialogResult.OK || IsDisposed) return;
                 if (AddFolder(dialog.SelectedPath)) ApplyFolders();
             }
+        }
+
+        private void AddFound(IList<string> found)
+        {
+            foreach (string folder in found) AddFolder(folder);
         }
 
         private bool AddFolder(string folder)

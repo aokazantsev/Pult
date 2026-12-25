@@ -70,7 +70,7 @@ namespace Pult.Tests
                     { "tool_input", new Dictionary<string, object>() }
                 };
                 if (transcript != null) data["transcript_path"] = transcript;
-                var request = new PendingRequest("r", RequestKind.Permission, new HookEvent(data, new Dictionary<string, object>()), DateTime.UtcNow.AddMinutes(1), new Dictionary<string, object>(), null);
+                var request = new HookRequest("r", RequestKind.Permission, new HookEvent(data, new Dictionary<string, object>()), DateTime.UtcNow.AddMinutes(1), new Dictionary<string, object>(), null);
                 Expect(request.Transcript == null || request.Transcript.ReadNew().Count == 0, "transcript " + (transcript ?? "absent"));
             }
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Web.Script.Serialization;
@@ -63,6 +64,20 @@ namespace Pult
         {
             object value;
             return map != null && map.TryGetValue(key, out value) ? value : null;
+        }
+
+        public static IEnumerable<object> Items(IDictionary<string, object> map, string key)
+        {
+            object value = Value(map, key);
+            var array = value as object[];
+            if (array != null) return array;
+            var result = new List<object>();
+            var list = value as IList;
+            if (list != null)
+            {
+                foreach (object item in list) result.Add(item);
+            }
+            return result;
         }
 
         public static long Long(IDictionary<string, object> map, string key, long fallback)
