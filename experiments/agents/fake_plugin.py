@@ -153,6 +153,9 @@ class FakePlugin:
         self.turn_to("done")
 
     def on_history(self, message):
+        if message["thread"] != self.thread:
+            self.say(type="reply", id=message["id"], error="gone")
+            return
         for entry in list(self.entries):
             self.say(**dict(entry, history=message["id"]))
         self.say(type="reply", id=message["id"])

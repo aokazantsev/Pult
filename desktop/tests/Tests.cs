@@ -164,6 +164,7 @@ namespace Pult.Tests
             Run("request after a long line goes after its context", RegressionTests.P37RequestAfterLongLineGoesAfterItsContext);
             Run("lost session state drops old thread files", RegressionTests.P38LostSessionStateDropsOldThreadFiles);
             Run("move is seen through a resume start", RegressionTests.P39MoveSeenThroughResumeStart);
+            Run("state of the build without plugins is read", RegressionTests.StateOfTheBuildWithoutPluginsIsRead);
             Run("move into a marked folder joins the session", RegressionTests.P40MoveIntoMarkedFolderJoinsSession);
             Run("sync after session end is quiet", RegressionTests.P41SyncAfterSessionEndIsQuiet);
             Run("continuation without metadata stays", RegressionTests.P42ContinuationWithoutMetadataStays);

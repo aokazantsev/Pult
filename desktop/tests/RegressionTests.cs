@@ -718,6 +718,26 @@ namespace Pult.Tests
             third.Stop();
         }
 
+        public static void StateOfTheBuildWithoutPluginsIsRead()
+        {
+            var rig = new Rig(5);
+            rig.Start("s-old", "C:\\work\\demo", null);
+            string transcript = Rig.Transcript(Temp(), Rig.UserLine("old-u", "старое", DateTime.UtcNow));
+            rig.Broker.Handle(rig.Event("PostToolUse", "s-old", "C:\\work\\demo", null, transcript), TimeSpan.FromSeconds(1), new FakeChannel(HookAck.Taken));
+            ThreadState before = rig.Broker.Hub.All().Single();
+            rig.Broker.Stop();
+            string directory = Path.Combine(rig.State, "state-" + rig.Pair);
+            string session = Path.Combine(directory, "session.json");
+            Dictionary<string, object> saved = StateFiles.Read(session);
+            Expect(saved.Remove("commands"), "the only field the earlier build did not write");
+            StateFiles.Write(session, saved);
+            Expect(!StateFiles.Read(Directory.GetFiles(directory, "thread-*.json").Single()).ContainsKey("agent"), "a Claude Code thread is stored as before");
+            Broker second = rig.Create(true);
+            ThreadState after = second.Hub.All().Single();
+            Expect(after.Id == before.Id && after.LastSeq >= before.LastSeq && before.LastSeq > 0 && after.Claude().SessionIds.Contains("s-old"), "thread, feed and agent session are kept");
+            second.Stop();
+        }
+
         public static void P39MoveSeenThroughResumeStart()
         {
             var rig = new Rig(5, "C:\\work\\a", "C:\\work\\b");
