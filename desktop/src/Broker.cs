@@ -204,6 +204,7 @@ namespace Pult
                 {
                     TranscriptSignals signals = request.Transcript == null ? new TranscriptSignals() : TranscriptSignals.Scan(request.Transcript.ReadNew());
                     if (signals.DeniedOnPc) CloseGhost(request, Outcome.ResolvedOnPc, "denied on pc");
+                    else if (InterruptedSince(request)) CloseGhost(request, Outcome.ResolvedOnPc, "interrupted on pc");
                     else if (DateTime.UtcNow >= request.DeadlineUtc) CloseGhost(request, Outcome.Expired, "expired");
                 }
             }
@@ -235,6 +236,10 @@ namespace Pult
                 case "PostToolUseFailure":
                     channel.Deliver(null);
                     ResolveByToolUse(hookEvent);
+                    return;
+                case "Interrupt":
+                    channel.Deliver(null);
+                    ResolveByInterrupt(hookEvent);
                     return;
                 case "StopFailure":
                     channel.Deliver(null);
@@ -410,7 +415,7 @@ namespace Pult
                 channel.Deliver(null);
                 return;
             }
-            if (Wait(request, channel) == Outcome.Answered) hub.SetStatus(thread, "working");
+            if (Wait(request, channel) == Outcome.Answered) ResumeTurn(request);
         }
 
         private void HandleStop(HookEvent hookEvent, TimeSpan hookLimit, IHookChannel channel, ThreadState thread)
@@ -450,8 +455,7 @@ namespace Pult
             FeedLimits.Fit(message);
             var request = new PendingRequest(id, RequestKind.Text, hookEvent, Deadline(hookLimit), message, thread);
             request.Summary = "Окно текста";
-            string outcome = Wait(request, channel);
-            if (outcome == Outcome.Answered) hub.SetStatus(thread, "working");
+            if (Wait(request, channel) == Outcome.Answered) ResumeTurn(request);
         }
 
         private string RouteRefusal()
@@ -474,7 +478,7 @@ namespace Pult
                 pending.Add(request);
                 hub.Sync(request.Thread);
                 request.Message["after_seq"] = request.Thread.LastSeq;
-                hub.SetPcDialog(request.Thread, true);
+                if (!InterruptedSince(request)) hub.SetPcDialog(request.Thread, true);
                 SaveSession();
                 relay.Send(request.Message, request.DeadlineUtc, delegate
                 {
@@ -515,7 +519,7 @@ namespace Pult
                 {
                     hub.Sync(request.Thread);
                     request.Message["after_seq"] = request.Thread.LastSeq;
-                    if (request.Kind != RequestKind.Text && request.Thread.DesktopApp) hub.SetPcDialog(request.Thread, true);
+                    if (request.Kind != RequestKind.Text && request.Thread.DesktopApp && !InterruptedSince(request)) hub.SetPcDialog(request.Thread, true);
                 }
                 SaveSession();
                 AppLog.Append("request " + request.Id + " " + Describe(request) + ": sent, wait until " + request.DeadlineUtc.ToLocalTime().ToString("HH:mm:ss"));
@@ -538,6 +542,7 @@ namespace Pult
                         if (request.Kind != RequestKind.Text && signals.DeniedOnPc) Release(request, null, Outcome.ResolvedOnPc, "denied on pc");
                         else if (request.Kind == RequestKind.Text && signals.Enqueued) Release(request, null, Outcome.ResolvedOnPc, "input queued on pc");
                         else if (request.Kind == RequestKind.Text && !relay.PhoneStreamOpen) Release(request, null, Outcome.Expired, "phone stream closed");
+                        else if (InterruptedSince(request)) Release(request, null, Outcome.ResolvedOnPc, "interrupted on pc");
                         else if (gone) Release(request, null, Outcome.Expired, "hook gone");
                         else if (DateTime.UtcNow >= request.DeadlineUtc) Release(request, null, Outcome.Expired, "expired");
                     }
@@ -580,6 +585,7 @@ namespace Pult
         {
             if (request.Thread == null || request.Kind == RequestKind.Text) return;
             if (outcome == Outcome.Answered || request.Cause == "allowed on pc" || request.Cause == "denied on pc") hub.SetPcDialog(request.Thread, false);
+            else if (InterruptedSince(request)) return;
             else if (outcome == Outcome.Expired || request.Cause == "mode pc" || request.Cause == "relay refused" || request.Cause == "hook gone") hub.SetPcDialog(request.Thread, true);
         }
 
@@ -635,6 +641,32 @@ namespace Pult
                 if (request.Ghost) CloseGhost(request, Outcome.ResolvedOnPc, "allowed on pc");
                 else Release(request, null, Outcome.ResolvedOnPc, "allowed on pc");
             }
+        }
+
+        private void ResolveByInterrupt(HookEvent hookEvent)
+        {
+            lock (gate)
+            {
+                foreach (PendingRequest request in pending.Where(r => !r.Released && r.SessionId == hookEvent.SessionId).ToList())
+                {
+                    if (request.Ghost) CloseGhost(request, Outcome.ResolvedOnPc, "interrupted on pc");
+                    else Release(request, null, Outcome.ResolvedOnPc, "interrupted on pc");
+                }
+            }
+            AppLog.Append("thread " + Short(hookEvent.SessionId) + " interrupted on pc: " + Json.String(hookEvent.Data, "reason"));
+        }
+
+        private void ResumeTurn(PendingRequest request)
+        {
+            lock (gate)
+            {
+                if (!InterruptedSince(request)) hub.SetStatus(request.Thread, "working");
+            }
+        }
+
+        private static bool InterruptedSince(PendingRequest request)
+        {
+            return request.Thread.Interruptions != request.InterruptionsBefore;
         }
 
         private void RememberClosed(PendingRequest request)

@@ -6,7 +6,7 @@ from pathlib import Path
 EVENTS = [
     "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PermissionDenied",
     "PostToolUse", "PostToolUseFailure", "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop",
-    "PreCompact", "CwdChanged",
+    "PreCompact", "CwdChanged", "Interrupt",
 ]
 
 

@@ -74,6 +74,15 @@ namespace Pult.Tests
             Run("D1 transcript fixtures", MessageTests.TranscriptFixtures);
             Run("D1 limits of entries", MessageTests.LimitsOfEntries);
             Run("D2 statuses, error code, title", ThreadTests.StatusesAndTitle);
+            Run("interrupt finishes the turn", InterruptTests.FinishesTheTurn);
+            Run("interrupt closes the permission card", InterruptTests.ClosesPermission);
+            Run("interrupt closes the text window", InterruptTests.ClosesTextWindow);
+            Run("interrupt closes the question without actions", InterruptTests.ClosesGhost);
+            Run("interrupt leaves other threads alone", InterruptTests.LeavesOtherThreads);
+            Run("interrupt closes the request still opening", InterruptTests.ClosesRequestStillOpening);
+            Run("interrupt wins over the taken phone answer", InterruptTests.WinsOverTakenAnswer);
+            Run("interrupt keeps the dialog mark off when the hook dies", InterruptTests.KeepsMarkOffWhenHookDies);
+            Run("tool cut by the stop does not resume the turn", InterruptTests.InterruptedToolDoesNotResume);
             Run("D2 title from the first message", ThreadTests.TitleFromFirstMessage);
             Run("D2 thread, feed, request order", ThreadTests.ThreadBeforeFeedBeforeRequest);
             Run("D2 thread outside the folders stays on the PC", ThreadTests.ThreadOutsideFoldersStaysOnPc);

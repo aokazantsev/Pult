@@ -33,6 +33,7 @@ namespace Pult
         public readonly List<PhoneText> PhoneTexts = new List<PhoneText>();
         public readonly Dictionary<string, string> CallIds = new Dictionary<string, string>();
         public long PhoneSent;
+        public int Interruptions;
         public string LastSentDescription;
 
         public long LastSeq

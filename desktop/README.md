@@ -85,6 +85,7 @@ server=https://example.com/pult
   "hooks": {
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "\"D:/path/Pult/desktop/PultHook.exe\"", "timeout": 600 }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "\"D:/path/Pult/desktop/PultHook.exe\"", "timeout": 600 }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "\"D:/path/Pult/desktop/PultHook.exe\"", "timeout": 10 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"D:/path/Pult/desktop/PultHook.exe\"", "timeout": 10 }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"D:/path/Pult/desktop/PultHook.exe\"", "timeout": 10 }] }],
     "PostToolUse": [{ "hooks": [{ "type": "command", "command": "\"D:/path/Pult/desktop/PultHook.exe\"", "timeout": 10 }] }],
@@ -116,6 +117,8 @@ server=https://example.com/pult
 - `PermissionRequest` в режиме «с телефона» уходит на телефон и ждёт ответа, срока, переключения в «с ПК» или ответа
   на ПК: разрешение — `PostToolUse` того же треда, инструмента и `tool_input`; отказ — запись транскрипта
   (`toolDenialKind: user-rejected` или `[Request interrupted by user for tool use]`).
+- `Interrupt` (ход остановлен на ПК, в том числе отказом) закрывает все открытые запросы треда исходом
+  `resolved_on_pc`, тред — «закончил». Ответ телефона, взятый хуком до остановки, статус обратно не меняет.
 - `Stop` открывает окно текста, только если поток телефона открыт и продолжений подряд меньше предела
   (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, по умолчанию 8). Окно закрывают текст, срок, закрытие потока телефона, режим
   «с ПК» и запись `enqueue` в транскрипте (ввод на ПК или сообщение другого треда).
@@ -138,7 +141,7 @@ server=https://example.com/pult
   агента: `SessionStart` с `source` `clear`, `resume` или `compact`, либо идентификатор есть в метаданных треда) — тот же
   пункт, форк, тред без родства и тред, перенесённый в другую папку, — новый (перенесённый вне отмеченных папок остаётся на ПК). Агент, запущенный из треда desktop-приложения (`claude -p` в Bash), наследует
   его `CLAUDE_CODE_HOST_SESSION_ID`, но продолжением не считается — это отдельный тред со своей папкой. Статус меняют события хуков (`SessionStart`,
-  `UserPromptSubmit`, `PostToolUse`/`PostToolUseFailure` — «работает», `Stop` — «закончил», `StopFailure` — «ошибка»,
+  `UserPromptSubmit`, `PostToolUse`/`PostToolUseFailure` — «работает», `Stop` и `Interrupt` — «закончил», `StopFailure` — «ошибка»,
   `SessionEnd` — «закрыт») и ответ телефона, принятый хуком (разрешение, вопрос, текст — «работает»). Родитель — `spawnedFrom` из метаданных; если родитель в сессии, он выводится пунктом
   `unknown`. В сессии не больше 100 тредов: лишний вытесняет закрытый, иначе самый давний без открытого запроса.
 - **Лента** — записи транскрипта, прочитанные при каждом событии треда и раз в секунду: `user`, `assistant`, `tool_call`,

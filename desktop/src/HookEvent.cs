@@ -87,6 +87,13 @@ namespace Pult
             get { return Json.Bool(Data, "stop_hook_active"); }
         }
 
+        public int InterruptionsBefore { get; set; }
+
+        public bool ToolInterrupted
+        {
+            get { return Json.Bool(Data, "is_interrupt"); }
+        }
+
         public int StopBlockCap
         {
             get

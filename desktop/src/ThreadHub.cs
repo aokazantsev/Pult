@@ -247,13 +247,15 @@ namespace Pult
                 string before = Json.Write(state.ToStorage().Where(p => p.Key != "ring" && p.Key != "last_event" && p.Key != "next_seq").ToDictionary(p => p.Key, p => p.Value));
                 if (!string.IsNullOrEmpty(hookEvent.SessionTitle)) state.EventTitle = hookEvent.SessionTitle;
                 state.LastEventTicks = DateTime.UtcNow.Ticks;
+                if (hookEvent.Name == "Interrupt") state.Interruptions++;
+                hookEvent.InterruptionsBefore = state.Interruptions;
                 string transcript = hookEvent.TranscriptPath;
                 if (!string.IsNullOrEmpty(transcript) && !state.Cursors.Any(c => string.Equals(c.Path, transcript, StringComparison.OrdinalIgnoreCase)))
                 {
                     state.Cursors.Add(TranscriptCursor.FromTime(transcript, pairedAtUtc));
                     while (state.Cursors.Count > ThreadState.MaxTranscripts) state.Cursors.RemoveAt(0);
                 }
-                string status = StatusFor(hookEvent.Name);
+                string status = hookEvent.ToolInterrupted ? null : StatusFor(hookEvent.Name);
                 if (status != null)
                 {
                     state.Status = status;
@@ -709,6 +711,7 @@ namespace Pult
                 case "PostToolUseFailure":
                     return "working";
                 case "Stop":
+                case "Interrupt":
                     return "done";
                 case "StopFailure":
                     return "error";

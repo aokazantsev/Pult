@@ -66,7 +66,7 @@ try:
     bench.start_model(MODEL)
     bench.start(command, env)
     bench.show("started", 9)
-    created = bench.call("create", str(bench.work))["ok"]
+    created = bench.call("create")["ok"]
     session = created.get("sessionId") or created["id"]
     bench.call("queue", session, shell("allow"))
     answer("allowed-once")

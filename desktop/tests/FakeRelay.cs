@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace Pult.Tests
 {
@@ -18,9 +19,16 @@ namespace Pult.Tests
         private readonly List<SentMessage> log = new List<SentMessage>();
         private readonly List<string> problems = new List<string>();
 
+        public Action RouteChecked;
+
         public bool Configured
         {
-            get { return true; }
+            get
+            {
+                Action checkedOnce = Interlocked.Exchange(ref RouteChecked, null);
+                if (checkedOnce != null) checkedOnce();
+                return true;
+            }
         }
 
         public volatile bool PhoneOpen = true;

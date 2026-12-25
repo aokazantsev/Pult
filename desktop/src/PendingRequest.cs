@@ -15,6 +15,7 @@ namespace Pult
         public readonly TranscriptCursor Transcript;
         public readonly Dictionary<string, object> Message;
         public readonly ThreadState Thread;
+        public readonly int InterruptionsBefore;
 
         public bool Released;
         public bool Handed;
@@ -37,6 +38,7 @@ namespace Pult
             Transcript = TranscriptCursor.AtEnd(hookEvent.TranscriptPath);
             Message = message;
             Thread = thread;
+            InterruptionsBefore = hookEvent.InterruptionsBefore;
         }
 
         public string KindName
