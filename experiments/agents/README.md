@@ -1,7 +1,7 @@
 # Опыты с агентами
 
 Что OpenCode, DeepSeek Harness (DSH) и Claude Code отдают о треде и чем в нём можно управлять снаружи. Итоги —
-[`docs/FACTS.md`](../../docs/FACTS.md), F-23…F-39; проект по ним — [`docs/AGENTS-DESIGN.md`](../../docs/AGENTS-DESIGN.md).
+[`docs/FACTS.md`](../../docs/FACTS.md), F-23…F-40; устройство — [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), §2.
 
 Скрипты `opencode.py`, `dsh.py`, `dsh_plugin.mjs`, `opencode_plugin.mjs` и `claude_code.py` работают изолированно: каждый поднимает свой экземпляр агента без окон: своя папка настроек и тредов в `lab/` (в git не попадает), своя
 рабочая папка, поддельная модель на loopback. Рабочие настройки, треды и ключи агентов не читаются и не меняются. В конце

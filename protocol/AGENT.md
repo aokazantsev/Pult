@@ -2,7 +2,7 @@
 
 Нормативная спецификация обмена между плагином Pult внутри агента (OpenCode, DeepSeek Harness) и `Pult.exe` на одном ПК.
 Обе стороны пишутся по ней и обязаны пройти эталонные примеры [`vectors/agent.json`](vectors/agent.json) (§9). Зачем канал
-и как устроены плагины — [`docs/AGENTS-DESIGN.md`](../docs/AGENTS-DESIGN.md) §4, что из этого уходит на телефон —
+и как устроены плагины — [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md), §2, что из этого уходит на телефон —
 [`MESSAGES.md`](MESSAGES.md), решения — D-95…D-104 в [`docs/DECISIONS.md`](../docs/DECISIONS.md).
 
 Слова «обязан», «нельзя» — требования. Pult здесь — `Pult.exe`.
