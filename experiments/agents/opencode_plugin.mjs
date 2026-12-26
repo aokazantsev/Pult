@@ -204,6 +204,14 @@ try {
     await wait(status("done", thread), "done")
     check(!(await ask({ type: "interrupt", thread })).error, "interrupt of an idle thread")
   })
+  await step("interrupt in the window with a running command", async () => {
+    await send(`LAB tool shell ${JSON.stringify({ command: "sleep 30" })}\nLAB say after sleep`)
+    await answer(await wait(isRequest, "request"), { decision: "allow" })
+    await pause(1500)
+    await http(`/api/session/${thread}/interrupt`, {})
+    await wait((message) => message.kind === "tool_result" && message.error, "the command is stopped")
+    await wait(status("done", thread), "done")
+  })
   await step("interrupt with an open request: closed, then status", async () => {
     await send(shell("stopped"))
     await wait(isRequest, "request")
