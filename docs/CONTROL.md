@@ -33,6 +33,7 @@ PowerShell `Pult.exe` — оконная программа: без перена
 | `settings set <ключ> <значение>` | меняет одно значение в файле: `hook_port` (1–65535), `wait_seconds` (10–540), `choice_delivery` (0/1), `server` (`https://…`, пусто — не задан). `server` действует со следующего окна сопряжения; `hook_port` хуки берут сразу, а `Pult.exe` слушает новый порт только после перезапуска — сразу за ним `exit` и `start`, иначе события хуков теряются; остальное — после перезапуска `Pult.exe`, как и правка файла в Блокноте | правка файла в Блокноте |
 | `agent connect dsh\|opencode` / `agent disconnect dsh\|opencode` | подключает агента или снимает: пишет плагин в данные Pult и свою часть в файл агента (DSH — блок в настройках, OpenCode — файл в папке плагинов) либо убирает их ([`desktop/README.md`](../desktop/README.md#подключение-агента)). Печатает `agent`, `name`, `state` (как в `status.agent_setup`), `file` — какой файл менялся, `changed` — было ли что менять. Файл менять нельзя — `failed`, в `message` причина и что сделать самому | «Агенты» → имя агента |
 | `log [--lines <n>]` | последние строки `log.txt` (по умолчанию 50, до 2000) | «Журнал» |
+| `client-pair [<пара>]` | для программы, которая даёт задачи агентам, а не для человека: названная пара клиента действует — `pair`, иначе прежняя удаляется и печатается заявка новой, `offer` ([`MESSAGES.md`](../protocol/MESSAGES.md) §12.1). Пару телефона не трогает | — |
 | `help` | список команд | — |
 
 `start`, `agent`, `settings`, `log` и `help` работают и без запущенного `Pult.exe`; остальные ему передаются.
@@ -51,7 +52,7 @@ desktop-приложения Claude Code, как отмечает окно по 
 | Код | `error` | Когда |
 |---|---|---|
 | 0 | — | выполнено |
-| 1 | `failed`, `refused` | действие не удалось (сервер недоступен, нет QR за 60 с, `Pult.exe` не ответил: ответа ждём 30 с, у `pair`, `new-qr`, `unpair` — 90 с, у `pairing --wait N` — N + 30 с) или неприменимо (нет пары, нет окна, окно человека) |
+| 1 | `failed`, `refused` | действие не удалось (сервер недоступен, нет QR за 60 с, `Pult.exe` не ответил: ответа ждём 30 с, у `pair`, `new-qr`, `unpair`, `client-pair` — 90 с, у `pairing --wait N` — N + 30 с) или неприменимо (нет пары, нет окна, окно человека) |
 | 2 | `usage` | неизвестная команда или неверный аргумент |
 | 3 | `not_running` | `Pult.exe` не запущен — `Pult.exe start` |
 
@@ -64,11 +65,12 @@ desktop-приложения Claude Code, как отмечает окно по 
           "pair":"…","fingerprint":"1234 5678 …","paired_at":"2026-11-08T14:10:02","folders":["D:\\work\\lab"],
           "idle_seconds":14400,"idle_left_seconds":14350,"connected":true,"server_problem":null,
           "phone_compatible":true,"phone_on_screen":true},
+ "client":{"paired":true,"pair":"…","connected":true},
  "mode":"phone",
  "threads":[{"thread":"…","title":"…","folder":"lab","status":"working","pc_dialog":false,"last_seq":12}],
  "requests":[{"id":"r-…","kind":"permission","thread":"…","tool":"Bash","answerable":true,"handed_to_hook":false,"seconds_left":280}],
- "agents":[{"agent":"dsh","name":"DeepSeek","agent_version":"0.3.0","plugin_version":"1","can":["send","interrupt"],"folder":null,"synced":true},
-           {"agent":"opencode","name":"OpenCode","agent_version":"2.6.7","plugin_version":"…","can":["send","interrupt"],"folder":"D:\\work\\lab","synced":true}],
+ "agents":[{"agent":"dsh","name":"DeepSeek","agent_version":"0.3.0","plugin_version":"1","can":["send","interrupt","create"],"folder":null,"synced":true},
+           {"agent":"opencode","name":"OpenCode","agent_version":"2.6.7","plugin_version":"…","can":["send","interrupt","create"],"folder":"D:\\work\\lab","synced":true}],
  "agent_setup":[{"agent":"dsh","name":"DeepSeek Harness","state":"connected","file":"C:\\Users\\…\\.dsh\\cordis.patch.yml","problem":null},
                 {"agent":"opencode","name":"OpenCode","state":"connected","file":"C:\\Users\\…\\.config\\opencode\\plugins\\pult\\index.ts","problem":null}],
  "tray":"Pult: с телефона, ждут ответа: 1",
@@ -78,12 +80,13 @@ desktop-приложения Claude Code, как отмечает окно по 
 
 - `hooks.state` — `listening`, `retrying` (порт занят, повторяю), `failed`, `no_secret`, `stopped` (выход).
 - `relay` — пара и сессия; без пары только `text`, `paired: false`, `unpairing`. `text` — та же строка, что в меню.
+- `client` — пара клиента ПК: `paired`, а у действующей ещё `pair` и `connected`.
 - `threads` — треды сессии с полями сообщения о треде телефону (`protocol/MESSAGES.md`): статус `working`, `done`,
   `error`, `ended`, `unknown`; `pc_dialog` — стоит в диалоге на ПК.
 - `requests` — открытые запросы: `permission`, `choice`, `text`; `answerable: false` — карточка без действий
   (`choice_delivery=0`); `handed_to_hook` — решение телефона передано хуку или плагину; `seconds_left` — `null` у запроса
   агента с плагином: срока на ПК у него нет.
-- `agents` — подключённые плагины агентов: версии агента и плагина, что умеют, папка (если отвечают только за неё:
+- `agents` — подключённые плагины агентов: версии агента и плагина, что умеют (`create` — исполняет задачи), папка (если отвечают только за неё:
   у OpenCode — своя запись на каждую открытую папку),
   `synced` — закончили ли называть свои треды. Claude Code здесь нет: он работает через хуки.
 - `agent_setup` — подключение агентов: `state` — `not_installed` (папки настроек агента нет), `disconnected`, `connected`,

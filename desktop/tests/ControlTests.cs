@@ -89,6 +89,8 @@ namespace Pult.Tests
             Expect(Parse("agent", "connect", "dsh").Connect && !Parse("agent", "disconnect", "dsh").Connect && Parse("agent", "connect", "dsh").AgentSetup.Id == "dsh" && Parse("agent", "connect", "dsh").IsLocal, "agent");
             Expect(Refusal("agent").Contains("connect or disconnect") && Refusal("agent", "drop", "dsh").Contains("connect or disconnect"), "agent action");
             Expect(Refusal("agent", "connect").Contains("dsh") && Refusal("agent", "connect", "none").Contains("dsh") && Refusal("agent", "connect", "dsh", "x").Contains("unexpected"), "agent name");
+            Expect(Parse("client-pair").KnownPair == null && Parse("client-pair", "p-1").KnownPair == "p-1", "client pair");
+            Expect(Refusal("client-pair", "a b").Contains("id of a pair") && Refusal("client-pair", "a", "b").Contains("unexpected"), "client pair needs one id");
             Expect(Refusal("settings", "get").Contains("settings set"), "settings without set");
             Expect(Refusal("settings", "set", "x").Contains("settings set"), "settings set without a value");
         }

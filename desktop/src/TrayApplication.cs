@@ -36,6 +36,7 @@ namespace Pult
         private readonly CurrentRelay relay = new CurrentRelay();
         private readonly Broker broker;
         private readonly PluginAgents plugins;
+        private readonly ClientPair clientPair;
         private readonly HookListener listener;
         private readonly Icon icon;
         private volatile RelayClient active;
@@ -58,7 +59,8 @@ namespace Pult
             broker = new Broker(relay, UserDataPaths.Directory, Broker.DefaultTickMs, Broker.DefaultSnapshotDelayMs);
             var claude = new ClaudeCode(broker, sessions, TimeSpan.FromSeconds(settings.WaitSeconds), HookPollMs) { ChoiceDelivery = settings.ChoiceDelivery };
             var limits = new PluginLimits();
-            plugins = new PluginAgents(broker, limits);
+            plugins = new PluginAgents(broker, limits, UserDataPaths.File("board"));
+            clientPair = new ClientPair(ServerAddress, plugins.OnClientMessage);
             PairRecord.Delete(UserDataPaths.File("processed-ids.txt"));
             string secret = HookSecret.LoadOrCreate();
             if (secret != null)
@@ -73,7 +75,8 @@ namespace Pult
                 listenerItem.Text = "Нет секрета хуков — хуки не принимаются";
             }
             RestorePair();
-            ThreadPool.QueueUserWorkItem(state => PairingFlow.CleanLeftoverClaim(null));
+            ThreadPool.QueueUserWorkItem(state => PairingFlow.CleanLeftover(PairRole.Phone.ClaimFile, PairRole.Phone, null));
+            ThreadPool.QueueUserWorkItem(state => clientPair.Clean());
             ThreadPool.QueueUserWorkItem(state => AgentCatalog.Refresh(AgentCatalog.All));
             listenerItem.Enabled = false;
             relayItem.Enabled = false;
@@ -114,8 +117,8 @@ namespace Pult
         public void OnPaired(RelayClient client)
         {
             client.Session.PairedAtUtc = DateTime.UtcNow;
-            if (!client.Session.ToRecord().Save(UserDataPaths.File(PairRecord.PairFile))) AppLog.Append("pair " + client.Session.Pair + " not saved: it will be lost after restart");
-            PairRecord.Delete(UserDataPaths.File(PairRecord.ClaimFile));
+            if (!client.Session.ToRecord().Save(UserDataPaths.File(PairRole.Phone.PairFile))) AppLog.Append("pair " + client.Session.Pair + " not saved: it will be lost after restart");
+            PairRecord.Delete(UserDataPaths.File(PairRole.Phone.ClaimFile));
             RelayClient previous = active;
             if (previous != null && previous != client) broker.EndSession();
             active = client;
@@ -181,7 +184,7 @@ namespace Pult
 
         private void RestorePair()
         {
-            string path = UserDataPaths.File(PairRecord.PairFile);
+            string path = UserDataPaths.File(PairRole.Phone.PairFile);
             PairRecord record = PairRecord.Load(path);
             if (record == null) return;
             RelaySession session = RelaySession.Restore(record);
@@ -226,10 +229,15 @@ namespace Pult
             return form;
         }
 
-        private PairingForm OpenPairingForm(PairRequest request)
+        private string ServerAddress()
         {
             AppSettings current = AppSettings.Load();
-            if (!current.ReadFailed) settings.Server = current.Server;
+            return current.ReadFailed ? settings.Server : current.Server;
+        }
+
+        private PairingForm OpenPairingForm(PairRequest request)
+        {
+            settings.Server = ServerAddress();
             var form = new PairingForm(settings, StartClient, broker, request);
             pairingForm = form;
             form.FormClosed += (sender, e) =>
@@ -434,6 +442,7 @@ namespace Pult
             broker.Stop();
             if (pairingForm != null) pairingForm.Close();
             if (active != null) active.Dispose();
+            clientPair.Stop();
             AppLog.Append("exit");
             ExitThread();
         }
@@ -463,6 +472,8 @@ namespace Pult
                         return AwaitPairing(OnUi(() => pairingForm), command.WaitSeconds, state => state == PairingForm.Creating || state == PairingForm.Showing);
                     case ControlCommand.ClosePairing:
                         return OnUi(ClosePairing);
+                    case ControlCommand.ClientPair:
+                        return clientPair.Open(command.KnownPair);
                     case ControlCommand.Unpair:
                         return UnpairAndWait();
                     default:
@@ -594,6 +605,7 @@ namespace Pult
             result["agents"] = plugins.StatusView();
             result["agent_setup"] = AgentCatalog.StatusView();
             result["relay"] = RelayReport();
+            result["client"] = clientPair.StatusView();
             foreach (KeyValuePair<string, object> part in broker.StatusView()) result[part.Key] = part.Value;
             result["tray"] = trayIcon.Text;
             result["pairing"] = pairingForm == null || pairingForm.IsDisposed ? null : pairingForm.Describe();

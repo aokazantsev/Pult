@@ -8,6 +8,7 @@ namespace Pult
     {
         public const string CanSend = "send";
         public const string CanInterrupt = "interrupt";
+        public const string CanCreateTasks = "create";
 
         public readonly IPluginLink Link;
         public readonly string Agent;
@@ -16,6 +17,7 @@ namespace Pult
         public readonly string PluginVersion;
         public readonly string Folder;
         public readonly List<string> Can;
+        public readonly bool CanCreate;
         public readonly Dictionary<string, PluginReport> Reports = new Dictionary<string, PluginReport>(StringComparer.Ordinal);
         public readonly Dictionary<string, PluginWait> Waits = new Dictionary<string, PluginWait>(StringComparer.Ordinal);
         public bool Synced;
@@ -28,7 +30,14 @@ namespace Pult
             AgentVersion = Json.String(hello, "agent_version");
             PluginVersion = Json.String(hello, "plugin_version");
             Folder = Json.String(hello, "folder");
+            CanCreate = Json.Items(hello, "can").Contains(CanCreateTasks);
             Can = Json.Items(hello, "can").Cast<string>().Where(c => c == CanSend || c == CanInterrupt).ToList();
+        }
+
+        public void Ask(string id, Dictionary<string, object> command, PluginWait wait)
+        {
+            Waits[id] = wait;
+            Link.Send(command);
         }
 
         public PluginReport ReportOf(string thread)

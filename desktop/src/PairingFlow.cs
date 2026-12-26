@@ -10,7 +10,7 @@ namespace Pult
         private const int TimeoutMs = 15000;
         private static readonly TimeSpan DeletePatience = TimeSpan.FromSeconds(10);
 
-        public static PairingOffer CreateOffer(string server, int idleSeconds, out string problem)
+        public static PairingOffer CreateOffer(string server, int idleSeconds, PairRole role, out string problem)
         {
             server = (server ?? "").Trim().TrimEnd('/');
             Uri address;
@@ -52,16 +52,21 @@ namespace Pult
                 return null;
             }
             var record = new PairRecord { Server = server, Pair = pair, SignKey = keys.SignName, AgreeKey = keys.AgreeName };
-            record.Save(UserDataPaths.File(PairRecord.ClaimFile));
-            RelaySession session = RelaySession.Pending(server, pair, keys, PairCrypto.RandomBytes(PairCrypto.SecretLength), idleSeconds);
+            record.Save(UserDataPaths.File(role.ClaimFile));
+            RelaySession session = RelaySession.Pending(server, pair, keys, PairCrypto.RandomBytes(PairCrypto.SecretLength), idleSeconds, role);
             AppLog.Append("pairing: claim " + pair + " created on " + server + ", ttl " + ttl + " s");
             return new PairingOffer(session, (int)Math.Min((long)ttl, DefaultClaimTtlSeconds));
         }
 
         public static void Abandon(RelayClient client, string reason)
         {
+            Abandon(client, reason, DeletePatience);
+        }
+
+        public static void Abandon(RelayClient client, string reason, TimeSpan patience)
+        {
             if (client == null) return;
-            if (!client.Ended) client.DeletePair(reason, DeletePatience);
+            if (!client.Ended) client.DeletePair(reason, patience);
             Forget(client);
         }
 
@@ -72,14 +77,14 @@ namespace Pult
             session.ForgetSecret();
             session.Keys.Delete();
             session.Keys.Dispose();
-            ForgetFile(PairRecord.ClaimFile, session.Pair);
-            ForgetFile(PairRecord.PairFile, session.Pair);
+            ForgetFile(session.Role.ClaimFile, session.Pair);
+            ForgetFile(session.Role.PairFile, session.Pair);
             PairRecord.Delete(RelayClient.ProcessedIdsPath(session.Pair));
         }
 
-        public static void CleanLeftoverClaim(IRelayListener listener)
+        public static void CleanLeftover(string file, PairRole role, IRelayListener listener)
         {
-            string path = UserDataPaths.File(PairRecord.ClaimFile);
+            string path = UserDataPaths.File(file);
             PairRecord record = PairRecord.Load(path);
             if (record == null)
             {
@@ -92,8 +97,8 @@ namespace Pult
                 PairRecord.Delete(path);
                 return;
             }
-            AppLog.Append("pairing: claim " + record.Pair + " left from the previous run, its secret is lost: deleting it");
-            var client = new RelayClient(RelaySession.Pending(record.Server, record.Pair, keys, null, QrPayload.DefaultIdleSeconds), null);
+            AppLog.Append("pairing: " + record.Pair + " of " + file + " left from the previous run: deleting it");
+            var client = new RelayClient(RelaySession.Pending(record.Server, record.Pair, keys, null, QrPayload.DefaultIdleSeconds, role), null);
             client.Start(listener);
             Abandon(client, "user");
         }

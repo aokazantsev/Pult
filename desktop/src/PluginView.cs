@@ -4,7 +4,7 @@ namespace Pult
 {
     internal static class PluginView
     {
-        public static Dictionary<string, object> Entry(Dictionary<string, object> source, ThreadState thread, bool sentFromPhone)
+        public static Dictionary<string, object> Entry(Dictionary<string, object> source, Dictionary<string, string> callIds, bool sentFromPhone)
         {
             long at = Json.Long(source, "at", 0);
             string text = Json.String(source, "text");
@@ -17,9 +17,9 @@ namespace Pult
                 case "notice":
                     return FeedEntry.Notice(text, at);
                 case "tool_call":
-                    return FeedEntry.ToolCall(CallIds.Map(thread.CallIds, Json.String(source, "call")), Json.String(source, "tool"), Json.String(source, "summary"), Json.Value(source, "input"), at);
+                    return FeedEntry.ToolCall(CallIds.Map(callIds, Json.String(source, "call")), Json.String(source, "tool"), Json.String(source, "summary"), Json.Value(source, "input"), at);
                 case "tool_result":
-                    return FeedEntry.ToolResult(CallIds.Map(thread.CallIds, Json.String(source, "call")), Json.String(source, "output"), Json.Bool(source, "error"), at);
+                    return FeedEntry.ToolResult(CallIds.Map(callIds, Json.String(source, "call")), Json.String(source, "output"), Json.Bool(source, "error"), at);
                 default:
                     return new Dictionary<string, object> { { "kind", "unrecognized" }, { "count", 1L }, { "at", at } };
             }

@@ -241,7 +241,7 @@ namespace Pult
             {
                 if (previous != null) PairingFlow.Abandon(previous, "user");
                 string refusal;
-                PairingOffer created = PairingFlow.CreateOffer(server, idle, out refusal);
+                PairingOffer created = PairingFlow.CreateOffer(server, idle, PairRole.Phone, out refusal);
                 Deliver(created, refusal);
             });
         }

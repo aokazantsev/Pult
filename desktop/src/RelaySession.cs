@@ -7,11 +7,13 @@ namespace Pult
         public readonly string Server;
         public readonly string Pair;
         public readonly PairKeys Keys;
+        public readonly PairRole Role;
         private byte[] secret;
         private volatile int idleSeconds;
 
-        private RelaySession(string server, string pair, PairKeys keys, int idleSeconds, byte[] secret)
+        private RelaySession(string server, string pair, PairKeys keys, int idleSeconds, byte[] secret, PairRole role)
         {
+            Role = role;
             Server = server.TrimEnd('/');
             Pair = pair;
             Keys = keys;
@@ -52,12 +54,17 @@ namespace Pult
 
         public static RelaySession Pending(string server, string pair, PairKeys keys, byte[] secret, int idleSeconds)
         {
-            return new RelaySession(server, pair, keys, idleSeconds, secret);
+            return Pending(server, pair, keys, secret, idleSeconds, PairRole.Phone);
+        }
+
+        public static RelaySession Pending(string server, string pair, PairKeys keys, byte[] secret, int idleSeconds, PairRole role)
+        {
+            return new RelaySession(server, pair, keys, idleSeconds, secret, role);
         }
 
         public static RelaySession Active(string server, string pair, PairKeys keys, string phoneSign, string phoneAgree, int idleSeconds)
         {
-            var session = new RelaySession(server, pair, keys, idleSeconds, null);
+            var session = new RelaySession(server, pair, keys, idleSeconds, null, PairRole.Phone);
             byte[] agreePoint = P256.ParsePoint(phoneAgree);
             if (agreePoint == null || P256.ParsePoint(phoneSign) == null) return null;
             session.Complete(phoneSign, phoneAgree, agreePoint);

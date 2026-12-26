@@ -58,6 +58,13 @@ namespace Pult
             return new Dictionary<string, object> { { "type", "folders" }, { "id", id } };
         }
 
+        public static Dictionary<string, object> ForTask(string type, string id, string task, string thread)
+        {
+            var command = new Dictionary<string, object> { { "type", type }, { "id", id }, { "task", task } };
+            ThreadState.Put(command, "thread", thread);
+            return command;
+        }
+
         private static Dictionary<string, object> Answer(string id, string thread, string request)
         {
             Dictionary<string, object> command = ForThread("answer", id, thread);

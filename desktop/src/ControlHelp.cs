@@ -18,6 +18,7 @@ namespace Pult
             new[] { "agent connect|disconnect " + AgentCatalog.Names, "tray menu Agents: writes the Pult plugin into the settings of the agent, or removes it" },
             new[] { "settings [set <key> <value>]", "tray menu Settings: the values of settings.txt, or one of them changed" },
             new[] { "log [--lines <n>]", "tray menu Log: the last lines of log.txt" },
+            new[] { "client-pair [<pair>]", "for a program that gives tasks to agents: tells that its pair still works, or makes a new pairing offer" },
             new[] { "help", "this list" }
         };
 

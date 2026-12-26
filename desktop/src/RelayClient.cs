@@ -114,7 +114,7 @@ namespace Pult
         public void Start(IRelayListener relayListener)
         {
             listener = relayListener;
-            AppLog.Append("relay: " + session.Server + " pair " + session.Pair + (session.IsActive ? "" : " (waiting for the phone)"));
+            AppLog.Append("relay: " + session.Server + " pair " + session.Pair + (session.IsActive ? "" : " (waiting for the " + session.Role.Name + ")"));
             streamThread.Start();
             senderThread.Start();
         }
@@ -356,7 +356,7 @@ namespace Pult
                 case "phone_stream":
                     if (!session.IsActive) return;
                     bool open = Json.String(payload, "state") == "open";
-                    if (open != phoneOpen) AppLog.Append("relay: phone stream " + (open ? "open" : "closed"));
+                    if (open != phoneOpen) AppLog.Append("relay: " + session.Role.Name + " stream " + (open ? "open" : "closed"));
                     phoneOpen = open;
                     if (listener != null) listener.OnPhoneStreamChanged();
                     return;
@@ -440,23 +440,24 @@ namespace Pult
                 if (StrictJson.IsIdentifier(droppedId)) Enqueue(OutgoingMessage.Ack(new List<string> { droppedId }), false);
                 return;
             }
+            bool isPhone = session.Role == PairRole.Phone;
             if (processed.Add(opened.Id))
             {
                 Dictionary<string, object> inner = opened.Inner;
                 string type = Json.String(inner, "type");
-                string problem = MessageRules.Check(inner, "pc");
+                string problem = session.Role.Check(inner);
                 if (problem != null)
                 {
-                    AppLog.Append("relay: phone " + type + " " + opened.Id + " dropped: " + problem);
+                    AppLog.Append("relay: " + session.Role.Name + " " + type + " " + opened.Id + " dropped: " + problem);
                 }
                 else
                 {
-                    AppLog.Append("relay: phone " + type + " " + (Json.String(inner, "request_id") ?? ""));
+                    if (isPhone) AppLog.Append("relay: phone " + type + " " + (Json.String(inner, "request_id") ?? ""));
                     if (type == "hello") CheckPhoneVersions(inner);
                     if (listener != null) listener.OnPhoneMessage(inner);
                 }
             }
-            Enqueue(OutgoingMessage.Ack(new List<string> { opened.Id }), false);
+            if (isPhone || Json.Long(payload, "ttl", 0) > 0) Enqueue(OutgoingMessage.Ack(new List<string> { opened.Id }), false);
         }
 
         private void CheckPhoneVersions(Dictionary<string, object> hello)

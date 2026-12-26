@@ -11,7 +11,7 @@ namespace Pult
     {
         private const string ResourcePrefix = "Pult.plugins.";
         private const int VersionLength = 12;
-        private static readonly string[] Shared = { "channel.mjs", "link.mjs", "protocol.mjs", "refusal.mjs" };
+        private static readonly string[] Shared = { "channel.mjs", "link.mjs", "protocol.mjs", "refusal.mjs", "tasks.mjs" };
 
         private readonly string folder;
         private readonly string entry;

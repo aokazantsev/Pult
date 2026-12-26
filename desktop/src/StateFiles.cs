@@ -30,6 +30,37 @@ namespace Pult
             }
         }
 
+        public static bool WriteThrough(string path, IEnumerable<Dictionary<string, object>> lines)
+        {
+            string temp = path + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write))
+                {
+                    foreach (Dictionary<string, object> line in lines)
+                    {
+                        byte[] bytes = new UTF8Encoding(false).GetBytes(Json.Write(line) + "\n");
+                        stream.Write(bytes, 0, bytes.Length);
+                    }
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+                return true;
+            }
+            catch (IOException error)
+            {
+                AppLog.Append(Path.GetFileName(path) + " not saved: " + error.Message);
+                return false;
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                AppLog.Append(Path.GetFileName(path) + " not saved: " + error.Message);
+                return false;
+            }
+        }
+
         public static Dictionary<string, object> Read(string path)
         {
             try
@@ -63,6 +94,28 @@ namespace Pult
             catch (UnauthorizedAccessException error)
             {
                 AppLog.Append(Path.GetFileName(path) + " not appended: " + error.Message);
+            }
+        }
+
+        public static void EndLine(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return;
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite))
+                {
+                    if (stream.Length == 0) return;
+                    stream.Seek(-1, SeekOrigin.End);
+                    if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+                }
+            }
+            catch (IOException error)
+            {
+                AppLog.Append(Path.GetFileName(path) + " not opened: " + error.Message);
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                AppLog.Append(Path.GetFileName(path) + " not opened: " + error.Message);
             }
         }
 

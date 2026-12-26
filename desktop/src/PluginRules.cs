@@ -14,6 +14,7 @@ namespace Pult
         private const int KeyLimit = 200;
         private const int MaxFolders = 50;
         private const int NonceLength = 43;
+        private static readonly string[] ResultStates = { "working", "done", "error", "stopped" };
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         private sealed class Rejected : Exception
@@ -51,6 +52,39 @@ namespace Pult
             catch (Rejected error)
             {
                 return handshake ? Closes(type + ": " + error.Message) : new PluginMessage(PluginVerdict.Skipped, type + ": " + error.Message, body);
+            }
+        }
+
+        public static string ReplyProblem(Dictionary<string, object> reply, string command)
+        {
+            if (reply.ContainsKey("error")) return null;
+            try
+            {
+                if (command == "create") Key(reply, "thread", true);
+                if (command == "result") CheckResult(reply);
+                return null;
+            }
+            catch (Rejected error)
+            {
+                return error.Message;
+            }
+            catch (MessageRules.Rejected error)
+            {
+                return error.Message;
+            }
+        }
+
+        private static void CheckResult(Dictionary<string, object> reply)
+        {
+            string state = Text(reply, "state", true);
+            if (Array.IndexOf(ResultStates, state) < 0) throw new Rejected("bad state");
+            Strings(reply, "text", state != "working");
+            Bool(reply, "truncated", false);
+            TaskRules.CheckTokens(reply);
+            MessageRules.Text(reply, "model", TaskRules.ModelLimit, false, false);
+            foreach (string name in new[] { "turn_error", "turn_message" })
+            {
+                if (Text(reply, name, false) != null && state != "error") throw new Rejected(name + " without state error");
             }
         }
 
@@ -114,7 +148,7 @@ namespace Pult
         private static void CheckHello(Dictionary<string, object> body)
         {
             Nonce(body, "mac");
-            if (!IsAgentId(Text(body, "agent", true))) throw new Rejected("bad agent");
+            if (!TaskRules.IsAgentId(Text(body, "agent", true))) throw new Rejected("bad agent");
             NonEmpty(body, "name");
             Text(body, "agent_version", true);
             Text(body, "plugin_version", true);
@@ -237,7 +271,7 @@ namespace Pult
             if (text != null)
             {
                 if (MessageRules.Length(text) > StringLimit) throw new Rejected("string too long");
-                if (HasLoneSurrogate(text)) throw new Rejected("lone surrogate");
+                if (MessageRules.HasLoneSurrogate(text)) throw new Rejected("lone surrogate");
             }
             else if (map != null)
             {
@@ -255,27 +289,6 @@ namespace Pult
             {
                 throw new Rejected("null");
             }
-        }
-
-        private static bool HasLoneSurrogate(string text)
-        {
-            for (int i = 0; i < text.Length; i++)
-            {
-                if (!char.IsSurrogate(text[i])) continue;
-                if (!char.IsHighSurrogate(text[i]) || i + 1 == text.Length || !char.IsLowSurrogate(text[i + 1])) return true;
-                i++;
-            }
-            return false;
-        }
-
-        private static bool IsAgentId(string text)
-        {
-            if (text.Length < 1 || text.Length > 32) return false;
-            foreach (char c in text)
-            {
-                if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
-            }
-            return true;
         }
 
         private static string Text(Dictionary<string, object> body, string key, bool required)

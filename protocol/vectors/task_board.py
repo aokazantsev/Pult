@@ -40,6 +40,7 @@ class Board:
         self.threads = {}
         self.requests = {}
         self.absent_since = {}
+        self.named = set()
         self.to_client = []
         self.to_agent = []
 
@@ -338,6 +339,7 @@ class Board:
     def on_thread(self, msg):
         key = (self.links[msg["link"]]["agent"], msg["thread"])
         self.threads[key] = {"link": msg["link"], "status": msg["status"], "parent": msg.get("parent")}
+        self.named.add((msg["link"], msg["thread"]))
         if msg["status"] == "working":
             return
         for task in self.tasks.values():
@@ -348,12 +350,16 @@ class Board:
                     self.ask_result(task)
 
     def on_request(self, msg):
+        if (msg["link"], msg["thread"]) not in self.named:
+            return
         self.requests[msg["request"]] = (self.links[msg["link"]]["agent"], msg["thread"])
 
     def on_request_closed(self, msg):
         self.requests.pop(msg["request"], None)
 
     def on_entry(self, msg):
+        if (msg["link"], msg["thread"]) not in self.named:
+            return
         agent = self.links[msg["link"]]["agent"]
         for task in self.tasks.values():
             if (task.agent, task.thread) == (agent, msg["thread"]) and task.confirmed and not task.is_over:

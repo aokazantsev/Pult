@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from host import Bench, Client, Host, ShortClient, is_open, copy_plugin, start_relay, until
+from host import Bench, Client, Host, is_open, copy_plugin, start_relay, until
 
 MODEL, SERVER, RELAY, STRICT_RELAY = 47710, 47711, 47714, 47716
 CLI = Path(os.environ["LOCALAPPDATA"]) / "Programs/@opencode-aidesktop/opencode-cli.exe"
@@ -33,9 +33,9 @@ env = bench.environment(
     XDG_CONFIG_HOME=str(bench.home / ".config"), XDG_DATA_HOME=str(bench.home / ".local/share"),
     XDG_STATE_HOME=str(bench.home / ".local/state"), XDG_CACHE_HOME=str(bench.home / ".cache"),
     OPENCODE_PASSWORD="lab", OPENCODE_SERVER_PASSWORD="lab", OPENCODE_DISABLE_AUTOUPDATE="1")
-other, locked, outside = bench.root / "other", bench.root / "locked", bench.root / "outside"
-for folder in (other, locked, outside):
-    folder.mkdir(exist_ok=True)
+other = bench.root / "other"
+other.mkdir(exist_ok=True)
+host = None
 facts = []
 
 
@@ -95,10 +95,10 @@ def expect(value, what):
 
 try:
     bench.start_model(MODEL)
-    start_relay(bench, RELAY, PULT_RATE_WRITES="1000")
-    host = Host(f"http://127.0.0.1:{RELAY}", bench.home / ".pult", {bench.work: "full", other: "full", locked: "ask"})
+    start_relay(bench, RELAY, PULT_RATE_WRITES="1000", PULT_RATE_CHALLENGES="1000")
+    host = Host(bench, "opencode", f"http://127.0.0.1:{RELAY}", [bench.work, other])
     agent = start_agent()
-    client, phone = Client(host.pair("client")), host.pair("phone")
+    client, phone = Client(host), host.phone()
 
     @check("папок не открыто: плагин не подключён")
     def no_folder():
@@ -116,6 +116,7 @@ try:
         name, thread = client.start("LAB say готово 42", bench.work, "full", title="Проба", model="lab/second")
         result = client.finished(name)
         expect(result["text"] == "готово 42", result)
+        expect([(entry["seq"], entry["kind"], entry["text"]) for entry in client.events(name)] == [(1, "user", "LAB say готово 42"), (2, "assistant", "готово 42")], client.events(name))
         info = http(f"/api/session/{thread}")
         return json.dumps({"model": result["model"], "state": result["state"], "tokens": result["tokens"], "title": info["title"], "folder": Path(info["location"]["directory"]).name}, ensure_ascii=False)
 
@@ -162,29 +163,30 @@ try:
     @check("разрешение без телефона: ждёт, таймаут клиента останавливает")
     def waiting():
         name, thread = client.start(shell("echo one") + "\nLAB say после", bench.work, "ask")
-        client.remote.wait(lambda body: body["type"] == "request" and body["thread"] == thread, "request")
+        until(lambda: host.waiting(thread), "request")
         time.sleep(4)
         expect(host.threads[thread]["status"] == "working", "waits")
-        expect(client.result(name)["state"] == "working", "state")
-        expect(client.interrupt(name) == "answered", "stop")
-        expect(client.result(name)["state"] == "stopped", client.result(name))
+        expect(client.result(name)["state"] == "waiting", "state")
+        expect(client.interrupt(name) == "stopped", client.result(name))
 
     @check("клиент не может разрешить, телефон может")
     def rights():
         name, thread = client.start(shell("echo two") + "\nLAB say после", bench.work, "ask")
-        request = client.remote.wait(lambda body: body["type"] == "request" and body["thread"] == thread, "request")["request"]
-        client.remote.send(type="permission_response", request_id=request, decision="allow")
-        refusal = client.outcome(request)
-        expect(refusal["outcome"] == "failed" and request in host.requests, refusal)
+        until(lambda: host.waiting(thread), "request")
+        request = phone.wait(lambda body: body["type"] == "permission_request" and "echo two" in json.dumps(body), "phone is asked")["request_id"]
+        client.exchange({"type": "permission_response", "request_id": request, "decision": "allow"}, {"type": "get_task", "task": name})
+        phone.send(type="stop_task", task=name)
+        time.sleep(2)
+        expect(host.waiting(thread) and client.result(name)["state"] == "waiting", "a message of the other pair acts")
         phone.send(type="permission_response", request_id=request, decision="allow")
         expect(client.finished(name)["text"] == "после", "answer")
-        return refusal["reason"]
 
-    @check("потолок режима и папка не из списка")
-    def ceiling():
-        answers = [client.outcome(client.give("LAB say x", *where)) for where in ((locked, "full"), (outside, "ask"))]
-        expect(all(answer["outcome"] == "failed" for answer in answers), answers)
-        return ", ".join(answer["reason"] for answer in answers)
+    @check("отказ: нет папки, путь не полный, чужой тред")
+    def refusals():
+        given = [client.give("LAB say x", folder, "full") for folder in (bench.root / "absent", "work")]
+        given.append(client.give("LAB say x", None, None, thread=first))
+        reasons = [client.outcome(name)["reason"] for name in given]
+        expect(reasons == ["folder", "folder", "thread"], reasons)
 
     @check("папка без экземпляра плагина: создаёт экземпляр другой папки")
     def foreign():
@@ -197,8 +199,8 @@ try:
     def failure():
         name, thread = client.start("LAB fail 400", bench.work, "full")
         result = client.finished(name)
-        expect(result["state"] == "error" and result["turn_message"], result)
-        return result["turn_error"]
+        expect(result["state"] == "failed" and result["message"], result)
+        return result["error"]
 
     @check("фоновая команда: первое «готово» — не конец")
     def background():
@@ -218,7 +220,7 @@ try:
     @check("неизвестная модель: отказ до создания треда")
     def model():
         answer = client.outcome(client.give("LAB say x", bench.work, "full", model="lab/absent"))
-        expect(answer["outcome"] == "failed" and answer["reason"].startswith("model"), answer)
+        expect(answer.get("reason") == "model", answer)
 
     @check("вопрос пользователю при полном доступе: человека нет, агент продолжает")
     def question():
@@ -235,8 +237,7 @@ try:
         client.ended(thread)
         until(lambda: awake("30[123]") >= 3, "commands are running")
         for name in (busy, idle, parent):
-            expect(client.interrupt(name) == "answered", "stop")
-            expect(client.result(name)["state"] == "stopped", client.result(name))
+            expect(client.interrupt(name) == "stopped", client.result(name))
         until(lambda: not awake("30[123]"), "commands are dead", 10)
         time.sleep(1)
         expect("два" not in [one.get("text") for _, one in host.log if one["type"] == "entry" and one["thread"] == thread], "went on")
@@ -252,54 +253,65 @@ try:
         http(f"/api/session/{thread}/prompt", {"text": "LAB slow 2 человеку"})
         until(lambda: host.threads[thread]["status"] == "working", "a person works")
         refusal = client.outcome(client.give("LAB say рано", bench.work, "full", thread=thread))
-        expect(refusal["outcome"] == "failed" and refusal["reason"].startswith("busy"), refusal)
+        expect(refusal.get("reason") == "busy", refusal)
         client.ended(thread)
-        second, same = client.start(shell("echo two") + "\nLAB say вторая", bench.work, "ask", thread=thread)
-        host.decide(thread, "allow")
+        second, same = client.start(shell("echo two") + "\nLAB say вторая", bench.work, "full", thread=thread)
         expect(same == thread and client.finished(second)["text"] == "вторая", client.result(second))
         expect(client.result(first)["text"] == "первая", client.result(first))
 
     @check("две пары: разрыв телефона не трогает клиента, и наоборот")
     def pairs():
         seen = len(phone.inbox)
-        name, thread = client.start("LAB slow 4 долгий ответ", bench.work, "full")
-        phone.wait(lambda body: body["type"] == "thread" and body["thread"] == thread, "phone sees")
+        name, thread = client.start("LAB slow 4 долгий ответ", bench.work, "full", title="Две пары")
+        phone.wait(lambda body: "Две пары" in json.dumps(body, ensure_ascii=False), "phone sees")
+        expect(not [body for kind, body in phone.inbox if kind == "message" and body["type"].startswith("task")], "messages of tasks came to the phone")
         phone.peer.delete("user")
-        until(lambda: not host.sides["phone"].open, "phone pair is gone")
+        until(lambda: not phone.open, "phone pair is gone")
         expect(client.finished(name)["text"] == "долгий ответ", "answer")
-        again = host.pair("phone")
-        client.remote.peer.delete("user")
-        until(lambda: not host.sides["client"].open, "client pair is gone")
+        again, pair = host.phone(), client.peer.pair
+        client.delete_pair()
         http(f"/api/session/{thread}/prompt", {"text": "LAB say телефону"})
-        again.wait(lambda body: body["type"] == "entry" and body.get("kind") == "assistant", "phone lives")
+        again.wait(lambda body: body["type"] == "feed" and "телефону" in json.dumps(body, ensure_ascii=False), "phone lives")
+        expect(client.result(name)["text"] == "долгий ответ" and client.peer.pair != pair, "the task is known to the next pair")
+        expect(again.open, "phone pair is gone")
         return f"телефон видел {len(phone.inbox) - seen}"
 
     @check("короткие подключения: три задачи разом при обычных лимитах сервера")
     def short():
         start_relay(bench, STRICT_RELAY)
-        host.relay = f"http://127.0.0.1:{STRICT_RELAY}"
-        one = host.pair("client")
-        one.open = False
-        one.peer.close()
-        time.sleep(0.3)
-        shared, answers = ShortClient(one.peer), {}
+        host.move(f"http://127.0.0.1:{STRICT_RELAY}")
+        shared, answers = Client(host), {}
         words = " ".join((ALPHABET[number % 18] * 2999) for number in range(50))
 
         def work(number, text, script):
-            answers[number] = (shared.run(script, bench.work, "full"), text)
+            answers[number] = (shared.finished(shared.give(script, bench.work, "full"), 40, 5)["text"], text)
 
         jobs = [threading.Thread(target=work, args=job) for job in ((1, "первая", "LAB slow 3 первая"), (2, "вторая", "LAB slow 2 вторая"), (3, words, "LAB say " + words))]
         [job.start() for job in jobs]
         [job.join(40) for job in jobs]
         expect(len(answers) == 3 and all(got == wanted for got, wanted in answers.values()), {number: got[:40] for number, (got, _) in answers.items()})
         return f"подключений {shared.logins}"
+
+    @check("перезапуск Pult.exe посреди задачи: задача и её лента продолжаются")
+    def pult_restart():
+        name, thread = client.start("LAB slow 5 после перезапуска", bench.work, "full")
+        pair = client.peer.pair
+        host.pult.kill()
+        time.sleep(1)
+        host.pult.start()
+        until(host.link, "plugin", 40)
+        result = client.finished(name)
+        expect((result["state"], result["text"]) == ("done", "после перезапуска"), result)
+        expect(client.peer.pair != pair, "the previous pair is alive")
+        expect("после перезапуска" in [entry.get("text") for entry in client.events(name)], client.events(name))
+
     @check("перезапуск агента посреди задачи: lost, полного доступа больше нет, готовая задача помнит ответ")
     def restart():
         link = host.link()
         fields = {"folder": str(bench.work), "mode": "full"}
-        ready, broken = f"ready-{time.time_ns()}", f"broken-{time.time_ns()}"
-        link.ask("create", task=ready, text=["LAB say готово"], **fields)
-        thread = link.ask("create", task=broken, text=["LAB say рано\nLAB slow 60 долго"], **fields)["thread"]
+        ready = client.give("LAB say готово", bench.work, "full")
+        broken, thread = client.start("LAB slow 60 долго", bench.work, "full")
+        client.finished(ready)
         link.ask("send", thread=thread, text="LAB slow 60 ещё")
         time.sleep(1)
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(agent.pid)], capture_output=True, creationflags=0x08000000)
@@ -307,9 +319,9 @@ try:
         start_agent()
         http(f"/api/session/{first}/prompt", {"text": "LAB say loaded"})
         until(host.link, "plugin", 20)
-        results = [host.link().ask("result", task=task) for task in (ready, broken)]
-        expect((results[0]["state"], results[0]["text"]) == ("done", ["готово"]), results[0])
-        expect((results[1]["state"], results[1]["turn_error"]) == ("error", "lost"), results[1])
+        expect(host.link().ask("result", task=ready)["text"] == ["готово"], "the agent remembers the answer")
+        lost = client.finished(broken)
+        expect((lost["state"], lost.get("error")) == ("failed", "lost"), lost)
         expect(host.link().ask("create", task=broken, text=["LAB say снова"], **fields)["thread"] == thread, "repeat")
         http(f"/api/session/{thread}/prompt", {"text": shell("echo person")})
         until(lambda: host.waiting(thread), "a person is asked")
@@ -317,5 +329,9 @@ try:
         expect(host.link().ask("result", task="unknown")["error"] == "gone", "unknown")
 
 finally:
-    bench.stop()
+    try:
+        if host:
+            host.stop()
+    finally:
+        bench.stop()
 print("не прошло:", facts or "ничего")

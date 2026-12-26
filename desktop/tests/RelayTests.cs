@@ -336,12 +336,12 @@ namespace Pult.Tests
             }
         }
 
-        private static string PairSignal(string phoneSign, string phoneAgree, string tag)
+        public static string PairSignal(string phoneSign, string phoneAgree, string tag)
         {
             return "event: server\ndata: {\"type\":\"pair\",\"phone_sign\":\"" + phoneSign + "\",\"phone_agree\":\"" + phoneAgree + "\",\"tag\":\"" + tag + "\"}\n\n";
         }
 
-        private static Dictionary<string, object> Inner(FakeRelayServer server, RelaySession session, string type)
+        public static Dictionary<string, object> Inner(FakeRelayServer server, RelaySession session, string type)
         {
             if (session.Directions == null) return null;
             foreach (RecordedPost post in server.Posts("messages"))
@@ -352,7 +352,7 @@ namespace Pult.Tests
             return null;
         }
 
-        private static RelaySession ActiveSession(int port)
+        public static RelaySession ActiveSession(int port)
         {
             Dictionary<string, object> v = VectorTests.Load("pairing.json");
             return RelaySession.Active("http://127.0.0.1:" + port, Json.String(v, "pair"), PcKeys(), Json.String(v, "phone_sign"), Json.String(v, "phone_agree"), QrPayload.DefaultIdleSeconds);
@@ -368,17 +368,17 @@ namespace Pult.Tests
             return new PairKeys(VectorTests.PrivateKey("pc_sign"), VectorTests.PrivateKey("pc_agree"), null, null);
         }
 
-        private static byte[] Point(string name)
+        public static byte[] Point(string name)
         {
             return P256.ParsePoint(Json.String(Json.Object(Json.Object(VectorTests.Load("keys.json"), "keys"), name), "public"));
         }
 
-        private static string TempFile()
+        public static string TempFile()
         {
             return Path.Combine(Path.GetTempPath(), "PultRelayTests-" + Guid.NewGuid().ToString("N") + ".txt");
         }
 
-        private static int FreePort()
+        public static int FreePort()
         {
             var probe = new TcpListener(IPAddress.Loopback, 0);
             probe.Start();
@@ -392,7 +392,7 @@ namespace Pult.Tests
             if (!condition) throw new Exception(message);
         }
 
-        private static void WaitFor(Func<bool> condition, int seconds, string what)
+        public static void WaitFor(Func<bool> condition, int seconds, string what)
         {
             DateTime until = DateTime.UtcNow.AddSeconds(seconds);
             while (DateTime.UtcNow < until)

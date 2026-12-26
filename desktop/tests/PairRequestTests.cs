@@ -187,9 +187,9 @@ namespace Pult.Tests
         public static void ClaimNotCreatedIsLogged()
         {
             string problem;
-            Expect(PairingFlow.CreateOffer("ftp://example.com", 3600, out problem) == null && problem != null, "bad address is refused");
+            Expect(PairingFlow.CreateOffer("ftp://example.com", 3600, PairRole.Phone, out problem) == null && problem != null, "bad address is refused");
             Expect(File.ReadAllLines(AppLog.FilePath).Last().EndsWith("pairing: claim not created: bad server address"), "bad address is logged");
-            Expect(PairingFlow.CreateOffer("http://127.0.0.1:1", 3600, out problem) == null && problem != null, "unreachable server is refused");
+            Expect(PairingFlow.CreateOffer("http://127.0.0.1:1", 3600, PairRole.Phone, out problem) == null && problem != null, "unreachable server is refused");
             Expect(File.ReadAllLines(AppLog.FilePath).Last().EndsWith("pairing: claim not created: " + problem), "unreachable server is logged with the reason");
         }
 

@@ -20,12 +20,14 @@ namespace Pult
         public const string Log = "log";
         public const string Help = "help";
         public const string Agent = "agent";
+        public const string ClientPair = "client-pair";
         public const int MaxWaitSeconds = 600;
         public const int DefaultLogLines = 50;
         public const int MaxLogLines = 2000;
         private const int MaxFolders = 64;
 
         public string Name;
+        public string KnownPair;
         public readonly List<string> Folders = new List<string>();
         public string Server;
         public int IdleSeconds;
@@ -66,6 +68,10 @@ namespace Pult
                     break;
                 case Pair:
                     problem = command.ParsePair(rest, workingDirectory);
+                    break;
+                case ClientPair:
+                    if (rest.Count > 0) command.KnownPair = rest.Dequeue();
+                    if (command.KnownPair != null && !StrictJson.IsIdentifier(command.KnownPair)) problem = "client-pair needs the id of a pair, not " + command.KnownPair;
                     break;
                 case Pairing:
                     problem = command.ParseOption(rest, "--wait", () => ReadNumber(rest, 0, MaxWaitSeconds, "--wait", out command.WaitSeconds));

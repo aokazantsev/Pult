@@ -107,6 +107,7 @@ namespace Pult
                 case ControlCommand.Pair:
                 case ControlCommand.NewQr:
                 case ControlCommand.Unpair:
+                case ControlCommand.ClientPair:
                     return PairAnswerSeconds;
                 case ControlCommand.Pairing:
                     return command.WaitSeconds + DefaultAnswerSeconds;

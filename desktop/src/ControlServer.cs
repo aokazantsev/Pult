@@ -212,7 +212,7 @@ namespace Pult
                 command = ControlCommand.Parse(args, Json.String(request, "cwd"), out problem);
                 if (command == null) return ControlResult.Fail(ControlResult.Usage, problem);
                 if (command.IsLocal) return ControlResult.Fail(ControlResult.Usage, command.Name + " runs without the running Pult");
-                if (command.Name != ControlCommand.Status && command.Name != ControlCommand.Pairing) AppLog.Append("control: " + command.Name);
+                if (command.Name != ControlCommand.Status && command.Name != ControlCommand.Pairing && command.Name != ControlCommand.ClientPair) AppLog.Append("control: " + command.Name);
                 return handler(command);
             }
             catch (Exception error)

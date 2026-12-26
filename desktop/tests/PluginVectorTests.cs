@@ -377,7 +377,7 @@ namespace Pult.Tests
             return PluginRules.Read(Utf8.GetBytes(line));
         }
 
-        private static object Expand(object value)
+        public static object Expand(object value)
         {
             var map = value as Dictionary<string, object>;
             if (map != null && map.Count == 1 && map.ContainsKey("$repeat"))

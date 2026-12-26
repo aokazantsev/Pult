@@ -8,9 +8,6 @@ namespace Pult
 {
     internal sealed class PairRecord
     {
-        public const string PairFile = "pair.txt";
-        public const string ClaimFile = "claim.txt";
-
         public string Server;
         public string Pair;
         public string SignKey;

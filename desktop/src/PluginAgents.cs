@@ -17,11 +17,13 @@ namespace Pult
         private readonly PluginLimits limits;
         private readonly List<PluginPeer> peers = new List<PluginPeer>();
         private readonly Dictionary<string, ThreadState> threads = new Dictionary<string, ThreadState>(StringComparer.Ordinal);
+        private readonly TaskBoard board;
         private long reports;
         private bool stopped;
 
-        public PluginAgents(Broker broker, PluginLimits limits)
+        public PluginAgents(Broker broker, PluginLimits limits, string boardFolder)
         {
+            board = new TaskBoard(peers, limits, boardFolder);
             this.broker = broker;
             this.limits = limits;
             hub = broker.Hub;
@@ -72,6 +74,7 @@ namespace Pult
             {
                 if (!peers.Remove(peer)) return;
                 foreach (PluginWait wait in peer.Waits.Values.Where(w => !w.Late).ToList()) wait.Lost();
+                board.OnDisconnected(peer);
                 foreach (ThreadState state in Known().Where(t => PluginThread.Of(t).Holder == peer)) Detach(state);
                 RefreshAbsent();
             }
@@ -88,11 +91,19 @@ namespace Pult
                     { "name", p.Name },
                     { "agent_version", p.AgentVersion },
                     { "plugin_version", p.PluginVersion },
-                    { "can", new List<string>(p.Can) },
+                    { "can", p.CanCreate ? p.Can.Concat(new[] { PluginPeer.CanCreateTasks }).ToList() : new List<string>(p.Can) },
                     { "folder", p.Folder },
                     { "synced", p.Synced }
                 }).ToList();
             }
+        }
+
+        public Dictionary<string, object> OnClientMessage(Dictionary<string, object> message)
+        {
+            string folder;
+            lock (gate) folder = board.FolderOf(message);
+            bool folderExists = TaskFolder.Exists(folder);
+            lock (gate) return stopped ? null : board.Receive(message, folderExists);
         }
 
         public void BeginSession()
@@ -160,6 +171,7 @@ namespace Pult
         public void Tick()
         {
             DateTime now = limits.UtcNow();
+            board.Tick();
             foreach (PluginPeer peer in peers)
             {
                 foreach (PluginWait wait in peer.Waits.Values.Where(w => !w.Late && now >= w.DeadlineUtc).ToList())
@@ -216,7 +228,7 @@ namespace Pult
                 reply => broker.Complete(command, reply.ContainsKey("error") ? Outcome.Failed : Outcome.Answered),
                 () => broker.Complete(command, Outcome.Unknown),
                 () => broker.Complete(command, Outcome.Unknown));
-            Ask(peer, command.Id, command.Kind == PhoneCommand.Send ? PluginCommands.Send(command.Id, thread.Key, command.Text) : PluginCommands.Interrupt(command.Id, thread.Key), wait);
+            peer.Ask(command.Id, command.Kind == PhoneCommand.Send ? PluginCommands.Send(command.Id, thread.Key, command.Text) : PluginCommands.Interrupt(command.Id, thread.Key), wait);
         }
 
         public void Stop()
@@ -242,7 +254,7 @@ namespace Pult
                         reply => found(Json.Items(reply, "folders").Cast<string>().Where(f => !string.IsNullOrWhiteSpace(f)).Take(limit).ToList()),
                         () => { },
                         () => { });
-                    Ask(peer, id, PluginCommands.Folders(id), wait);
+                    peer.Ask(id, PluginCommands.Folders(id), wait);
                 }
             }
         }
@@ -258,6 +270,7 @@ namespace Pult
                 peer.Reports[key] = report;
             }
             report.Apply(message, ++reports);
+            if (peer.Synced) board.OnThread(peer, key, report.Status);
             ThreadState state = Find(peer.Agent, key);
             if (state == null)
             {
@@ -285,11 +298,13 @@ namespace Pult
             string history = Json.String(message, "history");
             if (history != null)
             {
+                if (board.OnHistoryEntry(history, message)) return null;
                 if (state == null || PluginThread.Of(state).HistoryId != history) return "entry of a closed history";
                 Collect(state, message);
                 return null;
             }
             if (!peer.Synced) return "live entry before synced";
+            board.OnEntry(peer, message);
             if (state == null) state = Enter(peer, key);
             if (state == null) return null;
             Touch(state, peer);
@@ -343,6 +358,7 @@ namespace Pult
         {
             if (peer.Synced) return "repeated synced";
             peer.Synced = true;
+            board.OnConnected(peer);
             foreach (ThreadState state in Known())
             {
                 PluginThread thread = PluginThread.Of(state);
@@ -359,6 +375,8 @@ namespace Pult
             string id = Json.String(message, "id");
             PluginWait wait;
             if (!peer.Waits.TryGetValue(id, out wait)) return "reply to an unknown command";
+            string problem = PluginRules.ReplyProblem(message, wait.Command);
+            if (problem != null) return "reply to " + wait.Command + ": " + problem;
             peer.Waits.Remove(id);
             wait.Replied(message);
             string error = Json.String(message, "error");
@@ -611,7 +629,7 @@ namespace Pult
                 {
                     if (request.Card == card) CloseCard(request, Outcome.Unknown);
                 });
-            Ask(thread.Holder, id, command, wait);
+            thread.Holder.Ask(id, command, wait);
         }
 
         private void OnAnswerReply(ThreadState state, PluginRequest request, string error)
@@ -682,7 +700,7 @@ namespace Pult
                     thread.Held.Clear();
                     Flush(state);
                 });
-            Ask(holder, id, PluginCommands.History(id, thread.Key, FeedEntry.Seconds(hub.PairedAtUtc)), wait);
+            holder.Ask(id, PluginCommands.History(id, thread.Key, FeedEntry.Seconds(hub.PairedAtUtc)), wait);
         }
 
         private void EndHistory(ThreadState state, string id, bool lost)
@@ -707,7 +725,7 @@ namespace Pult
                 thread.FirstUser = MessageRules.Cut(Json.String(message, "text"), 120);
                 state.Title = thread.PickTitle();
             }
-            thread.Batch.Add(PluginView.Entry(message, state, broker.IsSentText(Json.String(message, "send"), state.Id)));
+            thread.Batch.Add(PluginView.Entry(message, state.CallIds, broker.IsSentText(Json.String(message, "send"), state.Id)));
             thread.BatchKeys.Add(key);
             if (thread.Batch.Count >= BatchSize) Flush(state);
         }
@@ -723,12 +741,6 @@ namespace Pult
             hub.PushThread(state);
             hub.AppendEntries(state, entries);
             if (keys.Count > 0) StateFiles.Append(KeysFile(state), keys);
-        }
-
-        private void Ask(PluginPeer peer, string id, Dictionary<string, object> command, PluginWait wait)
-        {
-            peer.Waits[id] = wait;
-            peer.Link.Send(command);
         }
 
         private IEnumerable<ThreadState> Known()

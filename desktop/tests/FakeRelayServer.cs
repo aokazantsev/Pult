@@ -11,8 +11,8 @@ namespace Pult.Tests
     internal sealed class FakeRelayServer : IDisposable
     {
         private readonly TcpListener listener;
-        private readonly string pair;
-        private readonly byte[] pcSign;
+        private volatile string pair;
+        private volatile byte[] pcSign;
         private readonly object gate = new object();
         private readonly List<string> queued = new List<string>();
         private readonly List<string> live = new List<string>();
@@ -22,6 +22,7 @@ namespace Pult.Tests
         private int challenges;
         private int streams;
         private int badLogins;
+        private int claims;
         private string streamGone;
 
         public FakeRelayServer(int port, string pair, byte[] pcSign)
@@ -46,6 +47,17 @@ namespace Pult.Tests
         public int BadLogins
         {
             get { return Thread.VolatileRead(ref badLogins); }
+        }
+
+        public string Pair
+        {
+            get { return pair; }
+        }
+
+        public void Adopt(string otherPair, byte[] otherSign)
+        {
+            pair = otherPair;
+            pcSign = otherSign;
         }
 
         public void Queue(string sseEvent)
@@ -130,6 +142,11 @@ namespace Pult.Tests
                         return;
                     }
                     byte[] body = ReadBody(stream, headers);
+                    if (method == "POST" && path == "/v2/claims")
+                    {
+                        AnswerClaim(stream, Encoding.UTF8.GetString(body));
+                        return;
+                    }
                     if (method == "POST" && path == prefix + "challenge")
                     {
                         int number = Interlocked.Increment(ref challenges);
@@ -169,6 +186,26 @@ namespace Pult.Tests
             catch (ObjectDisposedException)
             {
             }
+        }
+
+        private void AnswerClaim(NetworkStream stream, string body)
+        {
+            lock (gate)
+            {
+                Queue<KeyValuePair<int, string>> plan;
+                if (planned.TryGetValue("claims", out plan) && plan.Count > 0)
+                {
+                    KeyValuePair<int, string> reply = plan.Dequeue();
+                    Answer(stream, reply.Key, reply.Value);
+                    return;
+                }
+                pcSign = P256.ParsePoint(Json.String(Json.ParseObject(body), "pc_sign"));
+                pair = "claim-" + ++claims;
+                live.Clear();
+                queued.Clear();
+                streamGone = null;
+            }
+            Answer(stream, 201, "{\"pair\":\"" + pair + "\",\"ttl\":600}");
         }
 
         private void ServeStream(TcpClient client, NetworkStream stream, Dictionary<string, string> headers)

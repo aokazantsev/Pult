@@ -13,7 +13,7 @@ namespace Pult
         private const string WhiteSpace = "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000";
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
-        private sealed class Rejected : Exception
+        public sealed class Rejected : Exception
         {
             public Rejected(string reason)
                 : base(reason)
@@ -41,6 +41,17 @@ namespace Pult
                 if (WhiteSpace.IndexOf(c) < 0) return false;
             }
             return true;
+        }
+
+        public static bool HasLoneSurrogate(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!char.IsSurrogate(text[i])) continue;
+                if (!char.IsHighSurrogate(text[i]) || i + 1 == text.Length || !char.IsLowSurrogate(text[i + 1])) return true;
+                i++;
+            }
+            return false;
         }
 
         public static int Length(string text)
@@ -202,7 +213,7 @@ namespace Pult
             }
         }
 
-        private static void CheckEntry(Dictionary<string, object> entry)
+        public static void CheckEntry(Dictionary<string, object> entry)
         {
             Int(entry, "seq", true, 1);
             string kind = Text(entry, "kind", 64, true, false);
@@ -355,7 +366,7 @@ namespace Pult
             }
         }
 
-        private static void NoNulls(object value)
+        public static void NoNulls(object value)
         {
             if (value == null) throw new Rejected("null");
             var map = value as IDictionary<string, object>;
@@ -381,7 +392,7 @@ namespace Pult
             return map[key];
         }
 
-        private static string Ident(Dictionary<string, object> map, string key, bool required)
+        public static string Ident(Dictionary<string, object> map, string key, bool required)
         {
             object value = Need(map, key, required);
             if (value == null) return null;
@@ -389,7 +400,7 @@ namespace Pult
             return (string)value;
         }
 
-        private static string Text(Dictionary<string, object> map, string key, int limit, bool required, bool nonEmpty)
+        public static string Text(Dictionary<string, object> map, string key, int limit, bool required, bool nonEmpty)
         {
             object value = Need(map, key, required);
             if (value == null) return null;
@@ -400,7 +411,7 @@ namespace Pult
             return text;
         }
 
-        private static long Int(Dictionary<string, object> map, string key, bool required, long minimum)
+        public static long Int(Dictionary<string, object> map, string key, bool required, long minimum)
         {
             object value = Need(map, key, required);
             if (value == null) return 0;
@@ -410,7 +421,7 @@ namespace Pult
             return number;
         }
 
-        private static bool Bool(Dictionary<string, object> map, string key, bool required)
+        public static bool Bool(Dictionary<string, object> map, string key, bool required)
         {
             object value = Need(map, key, required);
             if (value == null) return false;
@@ -418,7 +429,7 @@ namespace Pult
             return (bool)value;
         }
 
-        private static object[] ArrayOf(Dictionary<string, object> map, string key, bool required, int minimum, int maximum)
+        public static object[] ArrayOf(Dictionary<string, object> map, string key, bool required, int minimum, int maximum)
         {
             object value = Need(map, key, required);
             if (value == null) return null;
@@ -438,7 +449,7 @@ namespace Pult
             return result;
         }
 
-        private static Dictionary<string, object> ObjectOf(object value, string label)
+        public static Dictionary<string, object> ObjectOf(object value, string label)
         {
             var map = value as Dictionary<string, object>;
             if (map == null) throw new Rejected("not an object " + label);

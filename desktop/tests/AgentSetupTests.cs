@@ -54,7 +54,7 @@ namespace Pult.Tests
                 AgentSetupReport report = setup.Connect();
                 Expect(report.Problem == null && report.Changed && report.State == AgentSetupState.Connected && report.File == path, "connected: " + report.Problem);
                 Same(Utf8(BlockOf(setup, "\n"), false), path, "only the block");
-                Expect(files.Present && File.Exists(files.EntryPath) && File.Exists(Path.Combine(Path.GetDirectoryName(files.EntryPath), "channel.mjs")), "plugin files");
+                Expect(files.Present && File.Exists(files.EntryPath) && File.Exists(Path.Combine(Path.GetDirectoryName(files.EntryPath), "channel.mjs")) && File.Exists(Path.Combine(Path.GetDirectoryName(files.EntryPath), "tasks.mjs")), "plugin files");
                 Expect(setup.Change.Contains("name: file:///") && setup.Change.Contains("%231") && setup.Change.All(c => c < 128), "address is escaped: " + setup.Change);
                 Expect(new Uri(File.ReadAllLines(path)[3].Substring("      name: ".Length)).LocalPath == files.EntryPath, "address leads to the file");
                 report = setup.Connect();

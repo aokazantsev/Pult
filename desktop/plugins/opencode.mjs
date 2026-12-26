@@ -3,9 +3,10 @@ import { appendFileSync, renameSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { setTimeout as pause } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { Channel, Tasks, dataFolder } from "./channel.mjs"
+import { Channel, dataFolder } from "./channel.mjs"
 import { cut, describe, isBlank, keyOf, nameOfTask } from "./protocol.mjs"
 import { Refusal } from "./refusal.mjs"
+import { Tasks } from "./tasks.mjs"
 
 const LOG_FILE = "opencode-log.txt"
 const LOG_BYTES = 256 * 1024

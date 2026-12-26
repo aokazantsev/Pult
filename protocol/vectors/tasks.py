@@ -53,6 +53,7 @@ def run_long(case, folders):
     ask(type="task", agent="dsh", parts=1, timeout=60, folder=folders[0], mode="full")
     board.step({"reply": {"to": "create", "task": "k1", "thread": "s1"}})
     board.step({"reply": {"to": "history", "task": "k1"}})
+    board.step({"thread": {"link": "a", "thread": "s1", "status": "working"}})
     for number in range(case["entries"]):
         board.step({"entry": {"link": "a", "thread": "s1", "key": str(number), "at": 1000, "kind": "assistant", "text": expand(case["entry"])}})
     board.step({"reply": {"to": "result", "task": "k1", "state": "done", "text": pieces(text)}})

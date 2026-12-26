@@ -32,7 +32,7 @@ namespace Pult.Tests
         public void Build()
         {
             Broker = ClaudeBroker.Create(Relay, TimeSpan.FromSeconds(5), 20, new DesktopSessions(null), State, 0, 0);
-            Agents = new PluginAgents(Broker, Limits);
+            Agents = new PluginAgents(Broker, Limits, Path.Combine(State, "board"));
         }
 
         public void Start(bool restored)
