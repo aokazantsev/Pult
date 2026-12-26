@@ -17,17 +17,14 @@ from tools.pult_testclient import ClientError, Pc, Phone  # noqa: E402
 
 PART_BYTES = 40000
 PING_SECONDS = 10
+META = ("state", "tokens", "model", "turn_error", "turn_message", "truncated")
 
 
-def patched_plugin(target, names):
-    plugins = HERE.parent.parent / "desktop" / "plugins"
+def copy_plugin(target):
     target.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        source = HERE / name if (HERE / name).is_file() else plugins / name
+    for source in (HERE.parent.parent / "desktop" / "plugins").glob("*.mjs"):
         text = source.read_text(encoding="utf-8")
-        if name == "protocol.mjs":
-            text = text.replace("const COMMANDS = {", "const COMMANDS = {\n  create: () => true,\n  result: () => true,", 1)
-        (target / name).write_text(text, encoding="utf-8")
+        (target / source.name).write_text(text.replace('const PROFILE = "desktop"', 'const PROFILE = "web"'), encoding="utf-8")
 
 
 def start_relay(bench, port, **limits):
@@ -172,8 +169,16 @@ class Host:
                 return
             self.links.append(Link(connection, self))
 
-    def link(self):
-        return next((link for link in reversed(self.links) if link.synced and not link.closed), None)
+    def link(self, folder=None):
+        ready = [link for link in reversed(self.links) if link.synced and not link.closed]
+        return next((link for link in ready if link.hello.get("folder") == folder), ready[0] if ready else None)
+
+    def waiting(self, thread):
+        return next((request for _, request in list(self.requests.values()) if request["thread"] == thread), None)
+
+    def decide(self, thread, decision):
+        request = until(lambda: self.waiting(thread), "request")["request"]
+        return self.requests[request][0].ask("answer", thread=thread, request=request, decision=decision)
 
     def pair(self, role):
         pc = Pc(self.relay)
@@ -243,14 +248,14 @@ class Host:
             ceiling = next((mode for folder, mode in self.folders.items() if Path(body["folder"]).is_relative_to(folder)), None)
             if ceiling is None:
                 raise PermissionError("folder is not allowed")
-            if body["mode"] == "auto" and ceiling != "auto":
+            if body["mode"] == "full" and ceiling != "full":
                 raise PermissionError("mode is above the ceiling of the folder")
             text = "".join(task["parts"][part] for part in range(body["parts"]))
-            reply = self.link().ask("create", session=body.get("session"), folder=body["folder"], title=body["title"], model=body.get("model"),
-                                    mode=body["mode"], text=channel_strings(text))
+            place = {"thread": body["thread"]} if "thread" in body else {name: body.get(name) for name in ("folder", "title", "model")}
+            reply = self.link(body["folder"]).ask("create", task=name, mode=body["mode"], text=channel_strings(text), **place)
             if "error" in reply:
                 raise RuntimeError(f"{reply['error']} {reply.get('message')}")
-            task.update(thread=reply["thread"], message=reply["message"])
+            task.update(thread=reply["thread"])
         until(lambda: task["thread"], "thread")
         side.send(0, type="resolved", request_id=name, outcome="answered", thread=task["thread"])
         if state := self.threads.get(task["thread"]):
@@ -264,15 +269,17 @@ class Host:
     def client_get_result(self, side, body):
         task = self.tasks[body["request_id"]]
         if body["part"] == 0:
-            reply = self.link().ask("result", thread=task["thread"], message=task["message"])
-            task["result"] = {**{name: reply.get(name) for name in ("tokens", "outcome", "model", "background")}, "parts": split("".join(reply["text"]))}
+            reply = self.link().ask("result", task=body["request_id"], thread=task["thread"])
+            if "error" in reply:
+                raise RuntimeError(reply["error"])
+            task["result"] = {**{name: reply.get(name) for name in META}, "parts": split("".join(reply.get("text", [])))}
         whole = task["result"]
-        meta = {name: whole[name] for name in ("tokens", "outcome", "model", "background") if whole[name] is not None} if body["part"] == 0 else {}
+        meta = {name: whole[name] for name in META if whole[name] is not None} if body["part"] == 0 else {}
         side.send(0, type="result", request_id=body["request_id"], part=body["part"], parts=len(whole["parts"]), text=whole["parts"][body["part"]], **meta)
 
     def client_interrupt(self, side, body):
         task = self.tasks[body["task"]]
-        reply = self.link().ask("interrupt", thread=task["thread"])
+        reply = self.link().ask("stop", task=body["task"], thread=task["thread"])
         side.send(0, type="resolved", request_id=body["request_id"], outcome="failed" if "error" in reply else "answered")
 
     def phone_permission_response(self, side, body):
@@ -325,15 +332,14 @@ class Client:
             part += 1
         return {**first, "text": text}
 
-    def finished(self, name, thread, seconds=30):
+    def finished(self, name, seconds=30):
         deadline = time.time() + seconds
         while time.time() < deadline:
-            state = self.ended(thread, deadline - time.time())
             result = self.result(name)
-            if not result.get("background") and self.ended(thread, 5) is state:
+            if result["state"] != "working":
                 return result
-            time.sleep(0.2)
-        raise TimeoutError("background work")
+            time.sleep(0.1)
+        raise TimeoutError("end of the task")
 
     def interrupt(self, name):
         request = secrets.token_hex(8)

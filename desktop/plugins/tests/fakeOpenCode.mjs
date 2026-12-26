@@ -31,6 +31,33 @@ export class FakeOpenCode {
     return id
   }
 
+  begin(sessionID, message) {
+    this.of(sessionID).session.time.busy = Date.now()
+    this.emit("session.execution.started", { sessionID })
+    return this.deliver(sessionID, message)
+  }
+
+  deliver(sessionID, { id = `msg_${++this.#messages}`, ...message }) {
+    this.of(sessionID).context.push({ id, time: { created: Date.now() }, ...message })
+    this.emit("session.inbox.delivered", { sessionID, inboxID: id })
+    return id
+  }
+
+  finish(sessionID, outcome = "succeeded", error) {
+    const { session, context } = this.of(sessionID)
+    session.time.idle = Date.now()
+    context.push({ id: `msg_${++this.#messages}`, type: "idle", time: { created: Date.now() }, outcome, error })
+    this.emit(`session.execution.${outcome}`, { sessionID, error })
+  }
+
+  runInBackground(sessionID, metadata) {
+    const id = `toolu_${++this.#messages}`
+    const time = { created: Date.now(), ran: Date.now(), completed: Date.now() }
+    const state = { status: "completed", input: {}, content: [], metadata: { status: "running", ...metadata } }
+    this.message(sessionID, { type: "assistant", time, content: [{ type: "tool", id, name: "shell", state, time }] })
+    this.emit("session.tool.success", { sessionID, id, content: [] })
+  }
+
   say(sessionID, text, extra) {
     const inboxID = this.message(sessionID, { type: "user", text, ...extra })
     this.emit("session.inbox.delivered", { sessionID, inboxID })
@@ -93,20 +120,29 @@ export class FakeOpenCode {
           this.calls.push(["permission", requestID, reply])
         },
       },
+      model: { list: async () => ({ data: [{ providerID: "lab", id: "lab" }] }) },
       session: {
+        create: async ({ id, title, location: { directory: folder }, model, ...rest }) => {
+          this.calls.push(["create", id, { folder, title, model, ...rest }])
+          return this.of(this.add(id, { directory: folder, title })).session
+        },
         get: async ({ sessionID }) => structuredClone(this.of(sessionID).session),
         list: async ({ directory: only }) => ({ data: [...this.sessions.values()].map(({ session }) => session).filter((session) => !only || session.location.directory === only) }),
         context: async ({ sessionID }) => structuredClone(this.of(sessionID).context),
         prompt: async ({ sessionID, ...prompt }) => {
           this.of(sessionID)
           this.calls.push(["prompt", sessionID, prompt])
+          if (prompt.id) return { id: prompt.id }
           return { id: this.say(sessionID, prompt.text) }
         },
         interrupt: async ({ sessionID }) => {
           this.calls.push(["interrupt", sessionID])
+          const { busy, idle = 0 } = this.of(sessionID).session.time
+          if (this.isLive && busy > idle) this.finish(sessionID, "interrupted")
           return { interrupted: false }
         },
         form: {
+          cancel: async ({ formID }) => { this.calls.push(["cancel", formID]) },
           list: async ({ sessionID }) => [...this.of(sessionID).forms],
           reply: async ({ sessionID, formID, answer }) => {
             this.replyForm(sessionID, formID, answer)

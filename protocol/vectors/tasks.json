@@ -1413,6 +1413,15 @@
       {"on": {"command": {"type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}}, "did": ["create thread", "prompt"], "reply": {"thread": "ses_k1"}},
       {"on": {"command": {"type": "create", "task": "k2", "thread": "ses_k1", "mode": "full", "text": ["Ещё"]}}, "did": [], "reply": {"error": "busy"}}
     ]},
+    {"name": "another task of the thread waits for its background work", "steps": [
+      {"on": {"command": {"type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}}, "did": ["create thread", "prompt"], "reply": {"thread": "ses_k1"}},
+      {"on": {"turn": {"thread": "ses_k1", "by": "task", "task": "k1"}}},
+      {"on": {"background": {"task": "k1", "work": "w1", "state": "started"}}},
+      {"on": {"turn_end": {"thread": "ses_k1", "outcome": "ok"}}},
+      {"on": {"command": {"type": "create", "task": "k2", "thread": "ses_k1", "mode": "ask", "text": ["Ещё"]}}, "did": [], "reply": {"error": "busy"}},
+      {"on": {"command": {"type": "stop", "task": "k1"}}, "did": ["stop background"], "reply": {}},
+      {"on": {"command": {"type": "create", "task": "k2", "thread": "ses_k1", "mode": "ask", "text": ["Ещё"]}}, "did": ["prompt"], "reply": {"thread": "ses_k1"}}
+    ]},
     {"name": "a person works in the thread to go on with", "threads": ["ses_1"], "steps": [
       {"on": {"turn": {"thread": "ses_1", "by": "person"}}},
       {"on": {"command": {"type": "create", "task": "k1", "thread": "ses_1", "mode": "ask", "text": ["а", "б"]}}, "did": [], "reply": {"error": "busy"}},

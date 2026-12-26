@@ -1,9 +1,10 @@
+import { execFile } from "node:child_process"
 import { appendFileSync, renameSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { setTimeout as pause } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { Channel, dataFolder } from "./channel.mjs"
-import { cut, describe, isBlank, keyOf } from "./protocol.mjs"
+import { Channel, Tasks, dataFolder } from "./channel.mjs"
+import { cut, describe, isBlank, keyOf, nameOfTask } from "./protocol.mjs"
 import { Refusal } from "./refusal.mjs"
 
 const LOG_FILE = "opencode-log.txt"
@@ -24,10 +25,29 @@ const SUMMARY_FIELDS = ["description", "command", "filePath", "path", "pattern",
 const GONE = ["SessionNotFoundError", "Form.NotFoundError", "Form.AlreadySettledError"]
 const REFUSED = ["SchemaError", "Form.InvalidAnswerError"]
 const NEEDED = ["list", "get", "context"]
+const TASK_EVENTS = [
+  "session.execution.started", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed",
+  "session.inbox.delivered", "session.compaction.ended", "session.tool.success", "session.deleted",
+]
+const SHELL_EXITED = "shell.exited"
+const TASK_THREAD = "ses_pult_"
+const TASK_MESSAGE = "msg_pult_"
+const UNFINISHED_RESULT = /^<background-result [^>]*state="running"/
+const TASKKILL = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe")
+const NO_PROCESS = 128
+const NOBODY = "Человека рядом нет: задачу дал другой агент. Реши сам и продолжай."
 
 export const TIMES = { commandMs: 1000, restartMs: 5000 }
 
 const shared = globalThis[Symbol.for("pult.opencode/1")] ??= { sent: new Map(), running: new Set() }
+shared.noticed ??= new Set()
+
+const isRepeated = (seen, id) => {
+  if (seen.has(id)) return true
+  seen.add(id)
+  if (seen.size > SEEN_EVENTS) seen.delete(seen.values().next().value)
+  return false
+}
 
 const oneLine = (text) => cut(text.replace(/\s+/g, " ").trim(), SUMMARY_LENGTH)
 
@@ -128,6 +148,193 @@ const tracked = (action) => (command, link) => {
   return running
 }
 
+const killTree = (pid) => new Promise((resolve, reject) => {
+  execFile(TASKKILL, ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (error) => (error && error.code !== NO_PROCESS ? reject(error) : resolve()))
+})
+
+const messageOf = (task) => TASK_MESSAGE + nameOfTask(task)
+
+const newTurns = () => ({ isTaken: false, isOwn: false, isBegun: false, works: new Map(), text: "", tokens: { input: 0, output: 0 } })
+
+const takeInput = (turns, message, isAssignment) => {
+  if (isAssignment(message)) Object.assign(turns, { isTaken: true, isOwn: true })
+  else if (message.id.startsWith(TASK_MESSAGE)) turns.isOwn = false
+  const work = message.metadata?.shellID ?? message.metadata?.childID
+  if (message.type === "synthetic" && turns.works.has(work)) {
+    if (!UNFINISHED_RESULT.test(message.text)) turns.works.delete(work)
+    turns.isOwn ||= !turns.isBegun
+  }
+  turns.isBegun = true
+}
+
+const takeAnswer = (turns, { content, model, tokens }) => {
+  turns.isBegun = true
+  if (!turns.isOwn) return
+  if (!turns.end) {
+    const text = content.filter((part) => part.type === "text").map((part) => part.text).join("")
+    if (!isBlank(text)) turns.text = text
+    if (model) turns.model = `${model.providerID}/${model.id}`
+    turns.tokens = { input: turns.tokens.input + (tokens?.input ?? 0), output: turns.tokens.output + (tokens?.output ?? 0) }
+  }
+  for (const { type, state } of content) {
+    const { status, shellID, sessionID, pid } = state?.metadata ?? {}
+    if (type === "tool" && state.status === "completed" && status === "running") turns.works.set(shellID ?? sessionID, { pid, child: sessionID })
+  }
+}
+
+const takeEnd = (turns, { outcome, error }) => {
+  const isEnding = turns.isOwn && !turns.end
+  if (isEnding && outcome === "failed") Object.assign(turns, { end: "error", error: error?.type ?? "failed", note: error?.message })
+  if (isEnding && outcome === "interrupted") turns.end = "stopped"
+  Object.assign(turns, { isOwn: false, isBegun: false })
+}
+
+const copyOf = (turns) => ({ ...turns, works: new Map(turns.works) })
+
+const followTurns = (view, messages, isAssignment) => {
+  const placeOf = (id) => messages.findIndex((message) => message.id === id)
+  if (placeOf(view.boundary) < 0) {
+    const isWhole = placeOf(view.start) >= 0
+    Object.assign(view, { boundary: undefined, start: messages[0]?.id, settled: isWhole ? newTurns() : copyOf(view.turns) })
+  }
+  const known = placeOf(view.boundary)
+  const turns = copyOf(view.settled)
+  turns.isTaken ||= view.turns.isTaken
+  for (const message of messages.slice(known + 1)) {
+    if (message.type === "user" || message.type === "synthetic") takeInput(turns, message, isAssignment)
+    if (message.type === "assistant") takeAnswer(turns, message)
+    if (message.type === "idle") takeEnd(turns, message)
+    if (message.type === "idle" || message.type === "compaction") Object.assign(view, { boundary: message.id, settled: copyOf(turns) })
+  }
+  view.turns = turns
+  return turns
+}
+
+const followTask = (view, messages, task) => {
+  const turns = followTurns(view, messages, (message) => message.id === messageOf(task))
+  const isOver = turns.isTaken && !turns.isOwn && !turns.works.size
+  return { ...turns, end: turns.end ?? (isOver ? "done" : undefined), isOpen: turns.isOwn }
+}
+
+const followChild = (messages) => followTurns(newView(), messages, (message) => message.type === "user")
+
+const newView = () => ({ turns: newTurns(), settled: newTurns(), over: new Map(), halted: new Set() })
+
+class OpenCodeTasks {
+  id = "opencode"
+  #ctx
+  #isWorking
+
+  constructor(ctx, isWorking) {
+    this.#ctx = ctx
+    this.#isWorking = isWorking
+  }
+
+  threadOf(task) {
+    return TASK_THREAD + nameOfTask(task)
+  }
+
+  async has(thread) {
+    try {
+      return Boolean(await this.#ctx.session.get({ sessionID: thread }))
+    } catch (error) {
+      if (refusalOf(error) instanceof Refusal) return false
+      throw error
+    }
+  }
+
+  async isGiven(thread, task) {
+    return (await this.#ctx.session.context({ sessionID: thread })).some((message) => message.id === messageOf(task))
+  }
+
+  async isBusy(thread) {
+    return this.#isWorking(await this.#ctx.session.get({ sessionID: thread }))
+  }
+
+  async check({ model, folder }) {
+    if (!model || folder !== this.#ctx.location.directory || typeof this.#ctx.model?.list !== "function") return
+    const { data } = await this.#ctx.model.list()
+    if (!data.some(({ providerID, id }) => `${providerID}/${id}` === model)) throw new Refusal("model")
+  }
+
+  async make(thread, { folder, title, model }) {
+    const [providerID, ...rest] = model?.split("/") ?? []
+    await refused(() => this.#ctx.session.create({
+      id: thread, location: { directory: folder }, ...(title && { title }), ...(model && { model: { providerID, id: rest.join("/") } }),
+    }))
+  }
+
+  async give(thread, task, text) {
+    await refused(() => this.#ctx.session.prompt({ sessionID: thread, id: messageOf(task), text, delivery: "queue" }))
+  }
+
+  async look(one, goneMs) {
+    one.view ??= newView()
+    const { record: { thread, task }, view } = one
+    let messages
+    try {
+      messages = await this.#ctx.session.context({ sessionID: thread })
+    } catch (error) {
+      if (refusalOf(error).code === "gone") return { ...view.turns, end: "error", error: "gone" }
+      throw error
+    }
+    const seen = followTask(view, messages, task)
+    if (seen.isBegun) return seen
+    const recheckMs = await this.#forgetGone(view, messages.at(-1), goneMs)
+    return { ...followTask(view, messages, task), recheckMs }
+  }
+
+  async #forgetGone({ turns, settled, over }, last, goneMs) {
+    let recheckMs
+    for (const [work, { child }] of turns.works) {
+      if (!over.has(work)) continue
+      if (child && !(await this.#isQuiet(child))) {
+        over.delete(work)
+        continue
+      }
+      const left = Math.max(over.get(work), last?.time.created ?? 0) + goneMs - Date.now()
+      if (left > 0) recheckMs = Math.max(recheckMs ?? 0, left + 1)
+      else for (const { works } of [turns, settled]) works.delete(work)
+    }
+    return recheckMs
+  }
+
+  async #isQuiet(child) {
+    try {
+      const [session, messages] = await this.#readThread(child)
+      return !this.#isWorking(session) && !followChild(messages).works.size
+    } catch (error) {
+      if (refusalOf(error).code === "gone") return true
+      throw error
+    }
+  }
+
+  #readThread(thread) {
+    return Promise.all([this.#ctx.session.get({ sessionID: thread }), this.#ctx.session.context({ sessionID: thread })])
+  }
+
+  async recall({ thread, task }) {
+    const [session, messages] = await this.#readThread(thread)
+    return { ...followTask(newView(), messages, task), isOpen: this.#isWorking(session) }
+  }
+
+  async halt({ record, view }, { isOpen, works }) {
+    if (isOpen) await this.#ctx.session.interrupt({ sessionID: record.thread })
+    await Promise.all([...works].map(async ([work, { pid, child }]) => {
+      if (view.halted.has(work)) return
+      view.halted.add(work)
+      if (child) await this.#haltChild(child)
+      else if (pid && !view.over.has(work)) await killTree(pid)
+    }))
+  }
+
+  async #haltChild(child) {
+    const messages = await this.#ctx.session.context({ sessionID: child })
+    await this.#ctx.session.interrupt({ sessionID: child })
+    await this.halt({ record: { thread: child }, view: newView() }, { isOpen: false, works: followChild(messages).works })
+  }
+}
+
 export class OpenCodeAgent {
   id = "opencode"
   name = "OpenCode"
@@ -145,6 +352,7 @@ export class OpenCodeAgent {
   #named = new Map()
   #asks = new Map()
   #seen = new Set()
+  #tasks = null
 
   constructor(ctx, log, data, limits, times = TIMES, born = Date.now() - process.uptime() * 1000) {
     this.#ctx = ctx
@@ -167,6 +375,12 @@ export class OpenCodeAgent {
       history: (command, link) => this.#history(command, link),
       folders: () => this.#folders(),
     }
+    const canLead = has("create") && has("prompt") && has("interrupt")
+      && typeof ctx.permission?.reply === "function" && typeof ctx.session.form?.reply === "function"
+    if (!canLead) return
+    this.can.push("create")
+    this.#tasks = new Tasks(new OpenCodeTasks(ctx, (session) => this.#isWorking(session)), log, data, times.tasks)
+    for (const [type, action] of Object.entries(this.#tasks.commands)) this.commands[type] = tracked(action)
   }
 
   async run() {
@@ -206,7 +420,7 @@ export class OpenCodeAgent {
   }
 
   async #read(signal) {
-    const events = this.#ctx.event.subscribe({ types: Object.keys(this.#handlers), signal })[Symbol.asyncIterator]()
+    const events = this.#ctx.event.subscribe({ types: [...Object.keys(this.#handlers), SHELL_EXITED], signal })[Symbol.asyncIterator]()
     const ahead = () => {
       const next = events.next()
       next.catch(() => {})
@@ -217,9 +431,10 @@ export class OpenCodeAgent {
     if (signal.aborted) return
     this.#channel = new Channel(this, this.#log, this.#data, this.#limits)
     this.#channel.open()
+    void this.#tasks?.open()
     for (let event = await next; !event.done && !signal.aborted; event = await next) {
       next = ahead()
-      if (this.#isRepeated(event.value)) continue
+      if (isRepeated(this.#seen, event.value.id)) continue
       await this.#commandsSettled()
       try {
         await this.#onEvent(event.value)
@@ -227,13 +442,6 @@ export class OpenCodeAgent {
         this.#log(`${event.value.type} is skipped, ${describe(error)}`)
       }
     }
-  }
-
-  #isRepeated({ id }) {
-    if (this.#seen.has(id)) return true
-    this.#seen.add(id)
-    if (this.#seen.size > SEEN_EVENTS) this.#seen.delete(this.#seen.values().next().value)
-    return false
   }
 
   async #commandsSettled() {
@@ -252,8 +460,8 @@ export class OpenCodeAgent {
       if (!this.#isWorking(session)) continue
       const thread = await this.#load(session.id)
       if (!thread) continue
-      for (const request of await this.#ctx.permission?.list?.({ sessionID: thread.id }) ?? []) await this.#permission(thread, request)
-      for (const form of await this.#ctx.session.form?.list?.({ sessionID: thread.id }) ?? []) this.#form(thread, form)
+      for (const request of await this.#ctx.permission?.list?.({ sessionID: thread.id }) ?? []) await this.#permissionAsked(thread, request)
+      for (const form of await this.#ctx.session.form?.list?.({ sessionID: thread.id }) ?? []) await this.#formAsked(thread, form)
     }
   }
 
@@ -273,17 +481,24 @@ export class OpenCodeAgent {
   async #describe(id) {
     const session = await this.#ctx.session.get({ sessionID: id })
     if (session.location.directory !== this.folder) return null
-    const thread = { id, title: session.title, parent: session.parentID, status: this.#isWorking(session) ? "working" : "done", tools: new Map() }
+    const thread = this.#threadOf(session)
     if (thread.parent) await this.#load(thread.parent).catch(() => {})
     this.#threads.set(id, thread)
     return thread
+  }
+
+  #threadOf(session) {
+    return {
+      id: session.id, title: session.title, folder: session.location.directory, parent: session.parentID,
+      status: this.#isWorking(session) ? "working" : "done", tools: new Map(),
+    }
   }
 
   #name(thread) {
     if (!this.#channel?.ready) return
     const parent = this.#threads.get(thread.parent)
     if (parent && !this.#named.has(parent.id)) this.#name(parent)
-    const fields = { title: thread.title || undefined, folder: this.folder, parent: thread.parent, status: thread.status, error: thread.error }
+    const fields = { title: thread.title || undefined, folder: thread.folder, parent: thread.parent, status: thread.status, error: thread.error }
     const text = JSON.stringify(fields)
     if (this.#named.get(thread.id) === text) return
     this.#named.set(thread.id, text)
@@ -336,14 +551,26 @@ export class OpenCodeAgent {
     },
     "session.tool.success": (thread, { id, content }, time) => this.#toolEnded(thread, id, { content }, time),
     "session.tool.failed": (thread, { id, error }, time) => this.#toolEnded(thread, id, { error }, time),
-    "permission.asked": (thread, request) => this.#permission(thread, request),
+    "permission.asked": (thread, request) => this.#permissionAsked(thread, request),
     "permission.replied": (thread, { requestID }) => this.#close(requestID),
-    "form.created": (thread, { form }) => this.#form(thread, form),
+    "form.created": (thread, { form }) => this.#formAsked(thread, form),
     "form.replied": (thread, { id }) => this.#close(id),
     "form.cancelled": (thread, { id }) => this.#close(id),
   }
 
-  async #onEvent({ type, data, created }) {
+  #tellTasks({ id, type, data }) {
+    if (!this.#tasks || !(type === SHELL_EXITED || TASK_EVENTS.includes(type)) || isRepeated(shared.noticed, id)) return
+    this.#tasks.notice(data.sessionID)
+    const ended = type === SHELL_EXITED ? data.id : type.startsWith("session.execution.") && type !== "session.execution.started" && data.sessionID
+    this.#tasks.recheck(({ view }) => {
+      if (!view?.turns.works.has(ended)) return false
+      view.over.set(ended, Date.now())
+      return true
+    })
+  }
+
+  async #onEvent({ id: event, type, data, created }) {
+    this.#tellTasks({ id: event, type, data })
     const id = data?.sessionID ?? data?.form?.sessionID
     if (typeof id !== "string" || !Object.hasOwn(this.#handlers, type)) return
     const thread = this.#threads.get(id) ?? (type === "session.deleted" ? null : await this.#load(id).catch((error) => {
@@ -411,6 +638,39 @@ export class OpenCodeAgent {
     this.#ask(thread, request, { kind: "other" }, () => { throw new Refusal("failed", "answer in the window") })
   }
 
+  async #isUnattended(thread) {
+    if (!this.#tasks || this.#tasks.isIdle) return false
+    const threads = [thread.id]
+    for (let { parent } = thread; parent; parent = (await this.#ctx.session.get({ sessionID: parent })).parentID) threads.push(parent)
+    return this.#tasks.isUnattended(threads)
+  }
+
+  async #answerAlone(thread, reply) {
+    try {
+      if (!(await this.#isUnattended(thread))) return false
+      await refused(reply)
+      return true
+    } catch (error) {
+      if (error.code === "gone") return true
+      this.#log(`a request is left to a person, ${describe(error)}`)
+      return false
+    }
+  }
+
+  async #permissionAsked(thread, request) {
+    const reply = () => this.#ctx.permission.reply({ sessionID: thread.id, requestID: request.id, decision: "once" })
+    if (!(await this.#answerAlone(thread, reply))) await this.#permission(thread, request)
+  }
+
+  async #formAsked(thread, form) {
+    const of = { sessionID: thread.id, formID: form.id }
+    const isOpenToText = isChoice(form) && form.fields.every((field) => field.custom === true)
+    const reply = () => (isOpenToText
+      ? this.#ctx.session.form.reply({ ...of, answer: Object.fromEntries(form.fields.map(({ key, type }) => [key, type === "multiselect" ? [NOBODY] : NOBODY])) })
+      : this.#ctx.session.form.cancel(of))
+    if (!(await this.#answerAlone(thread, reply))) this.#form(thread, form)
+  }
+
   async #permission(thread, { id, action, resources = [], source }) {
     if (typeof this.#ctx.permission?.reply !== "function") return this.#askInWindow(thread, id)
     const input = source?.type === "tool" ? (await this.#toolOf(thread, source.id).catch(() => undefined))?.input : undefined
@@ -454,7 +714,7 @@ export class OpenCodeAgent {
   }
 
   async #history({ id, thread: key, since }, link) {
-    const thread = await refused(() => this.#load(key))
+    const thread = await refused(() => this.#load(key)) ?? await this.#loadTask(key)
     if (!thread) throw new Refusal("gone")
     const messages = await refused(() => this.#context(thread))
     const last = messages.findLast((message) => message.type === "idle")
@@ -464,6 +724,10 @@ export class OpenCodeAgent {
       for (const one of entriesOf(message, thread)) if (one.at >= since) link.send({ type: "entry", thread: key, history: id, ...one })
       await link.drained()
     }
+  }
+
+  async #loadTask(key) {
+    return this.#tasks?.knows(key) ? this.#threadOf(await refused(() => this.#ctx.session.get({ sessionID: key }))) : null
   }
 
   async #folders() {

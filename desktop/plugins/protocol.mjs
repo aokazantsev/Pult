@@ -4,6 +4,7 @@ export const LINE_BYTES = 1024 * 1024
 const DEPTH = 32
 const STRING = 16000
 const KEY = 200
+const REPLY_RESERVE = 16 * 1024
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const NONCE = /^[A-Za-z0-9_-]{43}$/
 const BLANK = /^\p{White_Space}*$/u
@@ -22,6 +23,25 @@ export const cut = (text, limit) => {
   for (let taken = 0; taken < limit && end < text.length; taken++) end += text.codePointAt(end) > 0xffff ? 2 : 1
   return text.slice(0, end)
 }
+
+export const nameOfTask = (task) => createHash("sha256").update(`pult-task/1\n${task}`).digest("hex").slice(0, 40)
+
+export const splitText = (text) => {
+  const pieces = []
+  let rest = text.toWellFormed()
+  let free = LINE_BYTES - REPLY_RESERVE
+  while (rest) {
+    let piece = cut(rest, STRING)
+    while (piece && sizeOf(piece) > free) piece = cut(piece, Math.floor(lengthOf(piece) / 2))
+    if (!piece) return { text: pieces, truncated: true }
+    pieces.push(piece)
+    free -= sizeOf(piece)
+    rest = rest.slice(piece.length)
+  }
+  return { text: pieces }
+}
+
+const sizeOf = (piece) => Buffer.byteLength(JSON.stringify(piece)) + 1
 
 const lengthOf = (text) => {
   let length = 0
@@ -116,12 +136,23 @@ const isDecision = (message) => message.answers === undefined && ["allow", "deny
 const isChoice = (message) => message.decision === undefined && Array.isArray(message.answers)
   && message.answers.length >= 1 && message.answers.length <= 4 && message.answers.every(isAnswer)
 
+const isTextful = (value) => typeof value === "string" && !isBlank(value)
+const isTextfulOrNothing = (value) => value === undefined || isTextful(value)
+const isOfTask = (message) => isId(message.task) && (message.thread === undefined || isKey(message.thread))
+const isPlaced = ({ thread, folder, title, model }) => (thread === undefined
+  ? isTextful(folder) && isTextfulOrNothing(title) && isTextfulOrNothing(model)
+  : [folder, title, model].every((value) => value === undefined))
+const isAssignment = (text) => Array.isArray(text) && text.length > 0 && text.every((piece) => typeof piece === "string" && piece !== "")
+
 const COMMANDS = {
   answer: (message) => isKey(message.thread) && isKey(message.request) && (isDecision(message) || isChoice(message)),
   send: (message) => isKey(message.thread) && typeof message.text === "string" && !isBlank(message.text),
   interrupt: (message) => isKey(message.thread),
   history: (message) => isKey(message.thread) && Number.isSafeInteger(message.since) && message.since >= 0,
   folders: () => true,
+  create: (message) => isOfTask(message) && isPlaced(message) && ["full", "ask"].includes(message.mode) && isAssignment(message.text),
+  result: isOfTask,
+  stop: isOfTask,
 }
 
 const HANDSHAKE = {

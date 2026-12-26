@@ -139,11 +139,11 @@ export class Link {
   }
 
   async #run(message) {
-    const problem = problemOf(message)
     const reply = (fields) => isId(message.id) && this.send({ type: "reply", id: message.id, ...fields })
+    if (!Object.hasOwn(this.#agent.commands, message.type)) return reply({ error: "unsupported" })
+    const problem = problemOf(message)
     if (problem) return reply({ error: problem })
     const command = this.#agent.commands[message.type]
-    if (!command) return reply({ error: "unsupported" })
     try {
       reply(await command(message, this))
     } catch (error) {

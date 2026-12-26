@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { basename, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Channel } from "./channel.mjs"
-import { cut, describe, isBlank, keyOf } from "./protocol.mjs"
+import { Channel, Tasks } from "./channel.mjs"
+import { cut, describe, isBlank, keyOf, nameOfTask } from "./protocol.mjs"
 import { Refusal } from "./refusal.mjs"
 
 const PROFILE = "desktop"
@@ -18,6 +18,13 @@ const QUESTION_LENGTH = 4000
 const OPTION_LENGTH = 1000
 const SUMMARY_LENGTH = 1000
 const ATTACHMENT = "вложение не показано"
+const NOBODY = "Человека рядом нет: задачу дал другой агент. Реши сам и продолжай."
+const TASK_THREAD = "pult-"
+const TASK_REQUEST = "task-pult-"
+const FULL = "danger-full-access"
+const ASK = "workspace-write"
+const STOPPED = "the task is stopped"
+const TASK_EVENTS = ["turn/start", "turn/end", "user/message", "job/registered", "job/settled", "subagent/catalog", "agent/inbox/spliced"]
 const SUMMARY_FIELDS = ["description", "command", "file_path", "path", "pattern", "query", "url"]
 
 export const name = "pult"
@@ -146,6 +153,201 @@ const versionOf = (context) => {
   }
 }
 
+const requestOf = (task) => TASK_REQUEST + nameOfTask(task)
+
+const newTurns = () => ({ next: 0, isTaken: false, isOwn: false, isBegun: false, works: new Map(), children: new Set(), text: "", tokens: { input: 0, output: 0 } })
+
+const isAbout = (work, { source, content }) => (source.kind === "subagent-settled" && source.senderSessionId === work)
+  || (source.kind === "tool-jobs" && new RegExp(`\\b${work}\\b`).test(textOf(content)))
+
+const TURNS = {
+  "user/message": (turns, message, request) => {
+    const { source } = message
+    if (source.rpcId === request) Object.assign(turns, { isTaken: true, isOwn: true })
+    else if (source.rpcId?.startsWith(TASK_REQUEST)) turns.isOwn = false
+    const isOfChild = turns.children.has(source.senderSessionId) || turns.works.has(source.senderSessionId)
+    const works = [...turns.works.keys()].filter((work) => isAbout(work, message))
+    for (const work of works) turns.works.delete(work)
+    turns.isOwn ||= !turns.isBegun && (works.length > 0 || isOfChild)
+    if (!turns.isBegun && !turns.isOwn) for (const child of turns.children) if (!turns.works.has(child)) turns.children.delete(child)
+    turns.isBegun = true
+  },
+  "assistant/message": (turns, { message, usage }) => {
+    if (!turns.isOwn || turns.end) return
+    const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("")
+    if (!isBlank(text)) turns.text = text
+    if (message.source?.model) turns.model = `${message.source.provider}/${message.source.model}`
+    turns.tokens = { input: turns.tokens.input + (usage?.inputTokens ?? 0), output: turns.tokens.output + (usage?.outputTokens ?? 0) }
+  },
+  "job/registered": (turns, { jobId }) => {
+    if (turns.isOwn) turns.works.set(jobId, {})
+  },
+  "subagent/catalog": (turns, { childId }) => {
+    if (!turns.isOwn || turns.children.has(childId)) return
+    turns.children.add(childId)
+    turns.works.set(childId, { isChild: true })
+  },
+  "turn/end": (turns, { reason }) => {
+    const isEnding = turns.isOwn && !turns.end
+    if (isEnding && reason.kind === "error") Object.assign(turns, { end: "error", error: reason.error.code ?? "failed", note: reason.error.message })
+    if (isEnding && reason.kind === "aborted") turns.end = "stopped"
+    Object.assign(turns, { isOwn: false, isBegun: false })
+  },
+}
+
+const followTurns = (turns, events, request) => {
+  for (const { seq, type, data } of events) {
+    if (seq < turns.next) continue
+    if (Object.hasOwn(TURNS, type)) TURNS[type](turns, data, request)
+    turns.next = seq + 1
+  }
+}
+
+class DshTasks {
+  id = "dsh"
+  #ctx
+  #find
+  #read
+
+  constructor(ctx, find, read) {
+    this.#ctx = ctx
+    this.#find = find
+    this.#read = read
+  }
+
+  threadOf(task) {
+    return TASK_THREAD + nameOfTask(task)
+  }
+
+  async has(thread) {
+    try {
+      return Boolean(await this.#find(thread))
+    } catch (error) {
+      if (error.code === "gone") return false
+      throw error
+    }
+  }
+
+  async isGiven(thread, task) {
+    const isAssignment = ({ source }) => source.rpcId === requestOf(task)
+    return this.#queued(thread).some(isAssignment) || (await this.#events(thread, 0)).some(({ type, data }) => type === "user/message" && isAssignment(data))
+  }
+
+  async isBusy(thread) {
+    return this.#agent(thread)?.status === "running" || this.#queued(thread).length > 0
+  }
+
+  async check({ model }) {
+    if (!this.#ctx.get("permissionPresets")) throw new Refusal("unsupported", "no permission presets")
+    if (model) await this.#ctx.get("llm")?.resolveCallConfig(this.#modelOf(model)).catch((error) => { throw new Refusal("model", describe(error)) })
+  }
+
+  async make(thread, { folder, model }) {
+    await refused(() => this.#ctx.sessionController.create({ cwd: folder, sessionId: thread }))
+    if (model) this.#agent(thread).model.select(this.#modelOf(model))
+  }
+
+  async wake(thread) {
+    if (!this.#ctx.sessions.get(thread)) await refused(() => this.#ctx.sessionController.resolveAgent(thread))
+  }
+
+  setMode(thread, mode) {
+    const presets = this.#ctx.get("permissionPresets")
+    const isFull = presets.current(this.#ctx.sessions.get(thread)) === FULL
+    if (isFull !== (mode === "full")) presets.setPreset({ sessionId: thread, preset: isFull ? ASK : FULL })
+  }
+
+  async give(thread, task, text) {
+    const request = { sessionId: thread, requestId: requestOf(task), mode: "queue", content: [{ type: "text", text }] }
+    await refused(() => this.#ctx.sessionController.prompt(request, new AbortController().signal))
+  }
+
+  async look(one, goneMs) {
+    one.view ??= { turns: newTurns(), over: new Map() }
+    const { record: { thread, task }, view: { turns, over } } = one
+    try {
+      followTurns(turns, await this.#events(thread, turns.next), requestOf(task))
+    } catch (error) {
+      if (error.code === "gone") return { ...turns, end: "error", error: "gone" }
+      throw error
+    }
+    for (const child of turns.children) if (this.#isRunning(thread, child, true)) turns.works.set(child, { isChild: true })
+    const recheckMs = this.#forgetGone(thread, turns, over, goneMs)
+    return { ...this.#stateOf(turns), recheckMs }
+  }
+
+  async recall({ thread, task }) {
+    const turns = newTurns()
+    followTurns(turns, await this.#events(thread, 0), requestOf(task))
+    return { ...this.#stateOf(turns), isOpen: await this.isBusy(thread) }
+  }
+
+  async halt({ record: { thread, task }, view }, { isOpen, isTaken, works }) {
+    const inbox = this.#agent(thread)?.inbox
+    if (!isTaken) for (const { id, source } of [...inbox?.nextTurn ?? []]) if (source.rpcId === requestOf(task)) inbox.remove(id)
+    if (isOpen) await this.#ctx.sessionController.cancel({ sessionId: thread })
+    for (const [work, { isChild }] of works) {
+      if (!this.#isRunning(thread, work, isChild)) continue
+      if (isChild) this.#ctx.get("subagents")?.interruptByUser(work)
+      else this.#ctx.get("jobs").kill(work, thread, STOPPED)
+    }
+    view.turns.children.clear()
+  }
+
+  #stateOf(turns) {
+    const isOver = turns.isTaken && !turns.isOwn && !turns.works.size
+    return { ...turns, end: turns.end ?? (isOver ? "done" : undefined), isOpen: turns.isOwn }
+  }
+
+  #modelOf(name) {
+    const [provider, ...rest] = name.split("/")
+    return { provider, model: rest.join("/") }
+  }
+
+  #agent(thread) {
+    return this.#ctx.get("agents")?.get(thread)
+  }
+
+  #queued(thread) {
+    const inbox = this.#agent(thread)?.inbox
+    return inbox ? [...inbox.nextTurn, ...inbox.nextStep] : []
+  }
+
+  async #events(thread, since) {
+    const live = this.#ctx.sessions.get(thread)
+    if (live) return Array.from({ length: Math.max(0, live.seq - since) }, (_, index) => live.eventAt(since + index))
+    await this.#find(thread)
+    return this.#read({ kind: "session", sessionId: thread }, 0)
+  }
+
+  #isRunning(thread, work, isChild) {
+    if (!isChild) return this.#jobs(thread).some((job) => job.id === work)
+    const agents = this.#ctx.get("agents")?.list() ?? []
+    return this.#agent(work)?.status === "running" || this.#queued(work).length > 0 || this.#jobs(work).length > 0
+      || agents.some(({ id, session: { header } }) => header.origin === "subagent" && header.parentSession === work && this.#isRunning(work, id, true))
+  }
+
+  #jobs(thread) {
+    return (this.#ctx.get("jobs")?.list(thread) ?? []).filter(({ status }) => ["running", "stopping"].includes(status))
+  }
+
+  #forgetGone(thread, { works }, over, goneMs) {
+    let recheckMs
+    for (const [work, { isChild }] of works) {
+      if (this.#isRunning(thread, work, isChild) || this.#queued(thread).some((message) => isAbout(work, message))) {
+        over.delete(work)
+        if (isChild) recheckMs = Math.max(recheckMs ?? 0, goneMs)
+        continue
+      }
+      if (!over.has(work)) over.set(work, Date.now())
+      const left = over.get(work) + goneMs - Date.now()
+      if (left > 0) recheckMs = Math.max(recheckMs ?? 0, left + 1)
+      else works.delete(work)
+    }
+    return recheckMs
+  }
+}
+
 export class DshAgent {
   id = "dsh"
   name = "DeepSeek"
@@ -156,8 +358,9 @@ export class DshAgent {
   #states = new Map()
   #named = new Map()
   #asks = new Map()
+  #tasks = null
 
-  constructor(ctx, log, folder, limits) {
+  constructor(ctx, log, folder, limits, taskTimes) {
     this.#ctx = ctx
     this.#log = log
     this.version = versionOf(ctx.get("profileContext"))
@@ -169,6 +372,12 @@ export class DshAgent {
       ...(has("cancel") && { interrupt: (command) => this.#interrupt(command) }),
       ...(has("page") && has("list") && { history: (command, link) => this.#history(command, link) }),
       ...(has("list") && { folders: () => this.#folders() }),
+    }
+    if (["prompt", "cancel", "page", "list", "create", "resolveAgent"].every(has)) {
+      this.can.push("create")
+      const read = (address, since) => this.#read(address, since)
+      this.#tasks = new Tasks(new DshTasks(ctx, (thread) => this.#find(thread), read), log, folder, taskTimes)
+      Object.assign(this.commands, this.#tasks.commands)
     }
     this.#channel = new Channel(this, log, folder, limits)
   }
@@ -183,10 +392,18 @@ export class DshAgent {
     }
     this.#ctx.on("session/event", safely((session, event) => this.#onEvent(session, event)))
     this.#ctx.on("session/disposed", safely((session) => this.#forget(session)))
-    this.#ctx.on("approval/request", (request, next) => this.#race(request, next, () => this.#permission(request)), { prepend: true })
-    this.#ctx.on("user-questions/request", (request, next) => this.#race(request, next, () => this.#question(request)), { prepend: true })
+    this.#ctx.on("approval/request", (request, next) => {
+      const leave = () => this.#race(request, next, () => this.#permission(request))
+      return this.#isLed(request) ? this.#answerAlone(request, "allowed-once", leave) : leave()
+    }, { prepend: true })
+    this.#ctx.on("user-questions/request", (request, next) => {
+      const leave = () => this.#race(request, next, () => this.#question(request))
+      const answer = () => ({ answers: request.questions.map(({ id }) => ({ id, selected: [], custom: NOBODY })) })
+      return this.#isLed(request) ? this.#answerAlone(request, answer(), leave) : leave()
+    }, { prepend: true })
     this.#ctx.effect(() => () => this.#channel.close())
     this.#channel.open()
+    void this.#tasks?.open()
   }
 
   snapshot() {
@@ -225,6 +442,7 @@ export class DshAgent {
   }
 
   #onEvent(session, event) {
+    if (this.#tasks && TASK_EVENTS.includes(event.type)) this.#tasks.notice(session.id)
     if (!session.header.cwd) return
     const state = this.#stateOf(session)
     const status = statusOf(event)
@@ -265,6 +483,21 @@ export class DshAgent {
   #question({ questions }) {
     if (!isChoice(questions)) return { fields: { kind: "other" }, decide: () => { throw new Refusal("failed", "answer in the window") } }
     return { fields: { kind: "choice", questions: questions.map(questionOf) }, decide: choose(questions) }
+  }
+
+  #isLed(request) {
+    return Boolean(this.#tasks && !this.#tasks.isIdle && request.agent?.session)
+  }
+
+  async #answerAlone(request, answer, leave) {
+    try {
+      const threads = []
+      for (let session = request.agent.session; session; session = session.header.origin === "subagent" && this.#ctx.sessions.get(session.header.parentSession)) threads.push(session.id)
+      if (await this.#tasks.isUnattended(threads)) return answer
+    } catch (error) {
+      this.#log(`a request is left to a person, ${describe(error)}`)
+    }
+    return leave()
   }
 
   #race(request, next, describeRequest) {

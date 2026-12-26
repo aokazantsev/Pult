@@ -50,7 +50,7 @@ class Plugin:
         if "thread" in msg:
             if thread not in self.threads:
                 return {"error": "gone"}
-            waiting = [task for task in self.tasks.values() if task.thread == thread and not task.is_taken and not task.end]
+            waiting = [task for task in self.tasks.values() if task.thread == thread and not task.end]
             if thread in self.turns or waiting:
                 return {"error": "busy"}
         elif thread not in self.threads:
