@@ -19,6 +19,10 @@ namespace Pult
             new[] { "settings [set <key> <value>]", "tray menu Settings: the values of settings.txt, or one of them changed" },
             new[] { "log [--lines <n>]", "tray menu Log: the last lines of log.txt" },
             new[] { "client-pair [<pair>]", "for a program that gives tasks to agents: tells that its pair still works, or makes a new pairing offer" },
+            new[] { "task run --agent " + AgentCatalog.Names + " --prompt-file <file> --cwd <folder> [--mode full|ask] [--model <name>] [--title <text>] [--timeout <s>] [--out <folder>]", "gives a task to another agent in a new thread and waits for its end; prints the number of the task to stderr at once, the result to stdout; the answer is in answer.md of the output folder" },
+            new[] { "task run --agent " + AgentCatalog.Names + " --prompt-file <file> --thread <thread> [--timeout <s>] [--out <folder>]", "goes on in the thread of an earlier task: thread from its result" },
+            new[] { "task wait <task> [--out <folder>]", "waits for a task whose run was interrupted" },
+            new[] { "task stop <task>", "stops a task and waits for its end up to 60 s" },
             new[] { "help", "this list" }
         };
 
@@ -29,6 +33,14 @@ namespace Pult
             Dictionary<string, object> result = ControlResult.Ok();
             result["commands"] = list;
             result["exit_codes"] = new Dictionary<string, object> { { "0", "done" }, { "1", "failed or refused" }, { "2", "usage" }, { "3", "Pult is not running" } };
+            result["task_exit_codes"] = new Dictionary<string, object>
+            {
+                { "0", "the task is done; stop: the task is over" },
+                { "1", "the task ended without success: failed, timeout, stopped; stop: still running" },
+                { "2", "bad arguments, or the task is refused: correct them" },
+                { "3", "the task is surely not started: only now another way may be used" },
+                { "4", "the task may have been started, there is no result: repeat task wait" }
+            };
             return result;
         }
     }

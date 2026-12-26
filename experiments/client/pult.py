@@ -62,6 +62,13 @@ class Pult:
                 raise TimeoutError("Pult")
             time.sleep(0.2)
 
+    def task(self, *args):
+        return subprocess.Popen([str(self.exe), "task", *args], cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+
+    def pair(self):
+        path = self.data / "task-pair.json"
+        return json.loads(path.read_text("utf-8"))["pair"] if path.is_file() else None
+
     def command(self, *args):
         done = subprocess.run([str(self.exe), *args], capture_output=True, timeout=95, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
         return json.loads(done.stdout.decode("utf-8"))

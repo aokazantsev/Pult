@@ -52,7 +52,7 @@ namespace Pult
             }
         }
 
-        private static bool IsSharingViolation(IOException error)
+        public static bool IsSharingViolation(IOException error)
         {
             int code = error.HResult & 0xFFFF;
             return code == SharingViolation || code == LockViolation;

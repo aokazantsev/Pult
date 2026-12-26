@@ -15,9 +15,6 @@ namespace Pult
         private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan NoticeRepeat = TimeSpan.FromMinutes(1);
         private const int HelloTtlSeconds = 120;
-        private const int StreamReadTimeoutMs = 60000;
-        private const int ConnectTimeoutMs = 15000;
-        private const int PostTimeoutMs = 10000;
         private const int ProcessedLimit = 2000;
         private const int ReplayRetries = 3;
         private static readonly int[] ReconnectDelaysMs = { 1000, 2000, 5000 };
@@ -26,7 +23,7 @@ namespace Pult
 
         private readonly RelaySession session;
         private readonly ISessionListener sessionListener;
-        private readonly string pairUrl;
+        private readonly RelayLine line;
         private readonly object queueGate = new object();
         private readonly List<OutgoingMessage> queue = new List<OutgoingMessage>();
         private readonly AutoResetEvent queueSignal = new AutoResetEvent(false);
@@ -36,8 +33,6 @@ namespace Pult
         private readonly Thread senderThread;
         private IRelayListener listener;
         private HttpWebRequest streamRequest;
-        private volatile string streamId;
-        private long counter;
         private volatile bool stopped;
         private volatile bool ended;
         private int endNotified;
@@ -61,7 +56,7 @@ namespace Pult
             this.session = session;
             this.sessionListener = sessionListener;
             processed = new ProcessedIds(processedIdsPath, ProcessedLimit);
-            pairUrl = session.Server + "/v2/pairs/" + session.Pair + "/";
+            line = new RelayLine(session.Server, session.Pair, "pc", session.Keys);
             streamThread = new Thread(StreamLoop) { IsBackground = true, Name = "relay stream" };
             senderThread = new Thread(SendLoop) { IsBackground = true, Name = "relay sender" };
         }
@@ -178,7 +173,7 @@ namespace Pult
                 try
                 {
                     bool reachable;
-                    string incompatible = ServerInfo.Check(session.Server, ConnectTimeoutMs, out reachable);
+                    string incompatible = ServerInfo.Check(session.Server, RelayLine.ConnectTimeoutMs, out reachable);
                     if (incompatible != null && reachable)
                     {
                         serverProblem = incompatible;
@@ -211,7 +206,7 @@ namespace Pult
                 finally
                 {
                     streamRequest = null;
-                    streamId = null;
+                    line.End();
                     if (connected) Interlocked.Exchange(ref disconnectedAtTicks, DateTime.UtcNow.Ticks);
                     connected = false;
                     if (listener != null) listener.OnPhoneStreamChanged();
@@ -225,7 +220,7 @@ namespace Pult
 
         private bool OpenStream()
         {
-            RelayResponse challengeResponse = RelayHttp.PostJson(pairUrl + "challenge", "{\"from\":\"pc\"}", PostTimeoutMs);
+            RelayResponse challengeResponse = line.Challenge();
             if (EndsPair(challengeResponse)) return false;
             string challenge = Json.String(challengeResponse.Json, "challenge");
             if (challengeResponse.Status != 200 || !StrictJson.IsIdentifier(challenge))
@@ -233,34 +228,16 @@ namespace Pult
                 Problem("challenge: " + challengeResponse.Describe());
                 return false;
             }
-            string signature = Base64Url.Encode(session.Keys.SignData(Utf8.GetBytes(SignedStrings.Login(session.Pair, "pc", challenge))));
-            var headers = new Dictionary<string, string> { { "Pult-From", "pc" }, { "Pult-Challenge", challenge }, { "Pult-Sig", signature } };
-            HttpWebRequest request = RelayHttp.Create(pairUrl + "stream", "GET", headers, ConnectTimeoutMs);
-            request.Accept = "text/event-stream";
-            request.ReadWriteTimeout = StreamReadTimeoutMs;
-            request.AllowReadStreamBuffering = false;
+            HttpWebRequest request = line.Login(challenge);
             streamRequest = request;
             if (stopped) return false;
-            try
+            RelayResponse refusal = RelayLine.Read(request, () => !stopped && !ended, Dispatch);
+            if (refusal != null)
             {
-                using (var response = (HttpWebResponse)request.GetResponse())
-                using (var reader = new StreamReader(response.GetResponseStream(), Utf8))
-                {
-                    ReadEvents(reader);
-                }
-            }
-            catch (WebException error)
-            {
-                var response = error.Response as HttpWebResponse;
-                if (response == null) throw;
-                using (response)
-                {
-                    var answer = new RelayResponse((int)response.StatusCode, RelayHttp.ReadBody(response), null);
-                    if (!EndsPair(answer)) Problem("stream: " + answer.Describe());
-                }
+                if (!EndsPair(refusal)) Problem("stream: " + refusal.Describe());
                 return false;
             }
-            bool hadSession = streamId != null;
+            bool hadSession = line.Stream != null;
             Problem("stream ended");
             return hadSession;
         }
@@ -281,35 +258,6 @@ namespace Pult
             return false;
         }
 
-        private void ReadEvents(StreamReader reader)
-        {
-            string eventName = null;
-            var data = new StringBuilder();
-            while (!stopped && !ended)
-            {
-                string line = reader.ReadLine();
-                if (line == null) return;
-                if (line.Length == 0)
-                {
-                    if (data.Length > 0) Dispatch(eventName ?? "message", data.ToString());
-                    eventName = null;
-                    data.Length = 0;
-                    continue;
-                }
-                if (line.StartsWith(":", StringComparison.Ordinal)) continue;
-                int colon = line.IndexOf(':');
-                string field = colon < 0 ? line : line.Substring(0, colon);
-                string value = colon < 0 ? "" : line.Substring(colon + 1);
-                if (value.StartsWith(" ", StringComparison.Ordinal)) value = value.Substring(1);
-                if (field == "event") eventName = value;
-                else if (field == "data")
-                {
-                    if (data.Length > 0) data.Append('\n');
-                    data.Append(value);
-                }
-            }
-        }
-
         private void Dispatch(string eventName, string data)
         {
             Dictionary<string, object> payload = StrictJson.TryParseObject(data);
@@ -323,7 +271,7 @@ namespace Pult
                 HandleSignal(payload);
                 return;
             }
-            if (eventName != "message" || streamId == null) return;
+            if (eventName != "message" || line.Stream == null) return;
             if (!session.IsActive) return;
             HandleEnvelope(payload);
         }
@@ -339,15 +287,14 @@ namespace Pult
                     AppLog.Append("relay: session signal without a valid stream id");
                     return;
                 }
-                Interlocked.Exchange(ref counter, 0);
-                streamId = id;
+                line.Begin(id);
                 connected = true;
                 Problem(null);
                 if (session.IsActive) Greet();
                 queueSignal.Set();
                 return;
             }
-            if (streamId == null) return;
+            if (line.Stream == null) return;
             switch (type)
             {
                 case "pair":
@@ -356,7 +303,7 @@ namespace Pult
                 case "phone_stream":
                     if (!session.IsActive) return;
                     bool open = Json.String(payload, "state") == "open";
-                    if (open != phoneOpen) AppLog.Append("relay: " + session.Role.Name + " stream " + (open ? "open" : "closed"));
+                    if (open != phoneOpen && session.Role == PairRole.Phone) AppLog.Append("relay: " + session.Role.Name + " stream " + (open ? "open" : "closed"));
                     phoneOpen = open;
                     if (listener != null) listener.OnPhoneStreamChanged();
                     return;
@@ -500,7 +447,7 @@ namespace Pult
                     FinishDeletes();
                     continue;
                 }
-                if (!connected || streamId == null) continue;
+                if (!connected || line.Stream == null) continue;
                 if (DateTime.UtcNow - lastPost >= PingInterval)
                 {
                     RelayResponse ping = SignedPost("ping", new byte[0]);
@@ -585,18 +532,7 @@ namespace Pult
 
         private RelayResponse SignedPost(string op, byte[] body)
         {
-            string stream = streamId;
-            if (stream == null) return new RelayResponse(-1, null, "no stream");
-            long n = Interlocked.Increment(ref counter);
-            string signature = Base64Url.Encode(session.Keys.SignData(Utf8.GetBytes(SignedStrings.Post(op, session.Pair, "pc", stream, n, body))));
-            var headers = new Dictionary<string, string>
-            {
-                { "Pult-From", "pc" },
-                { "Pult-Stream", stream },
-                { "Pult-N", n.ToString(CultureInfo.InvariantCulture) },
-                { "Pult-Sig", signature }
-            };
-            RelayResponse response = RelayHttp.Send(pairUrl + op, "POST", headers, body, PostTimeoutMs);
+            RelayResponse response = line.Post(op, body);
             if (response.Status > 0) lastPost = DateTime.UtcNow;
             return response;
         }

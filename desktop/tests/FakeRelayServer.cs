@@ -13,14 +13,19 @@ namespace Pult.Tests
         private readonly TcpListener listener;
         private volatile string pair;
         private volatile byte[] pcSign;
+        private volatile byte[] phoneSign;
         private readonly object gate = new object();
         private readonly List<string> queued = new List<string>();
         private readonly List<string> live = new List<string>();
+        private readonly Dictionary<string, string> phoneQueued = new Dictionary<string, string>();
+        private readonly List<string> phoneLive = new List<string>();
         private readonly List<RecordedPost> posts = new List<RecordedPost>();
         private readonly Dictionary<string, Queue<KeyValuePair<int, string>>> planned = new Dictionary<string, Queue<KeyValuePair<int, string>>>();
         private volatile bool stopped;
         private int challenges;
         private int streams;
+        private int phoneStreams;
+        private int phoneStreamsOpen;
         private int badLogins;
         private int claims;
         private string streamGone;
@@ -43,6 +48,15 @@ namespace Pult.Tests
         {
             get { return Thread.VolatileRead(ref streams); }
         }
+
+        public volatile Func<string, bool> Loses = side => false;
+
+        public int PhoneStreams
+        {
+            get { return Thread.VolatileRead(ref phoneStreams); }
+        }
+
+        public int PhoneStreamsCut;
 
         public int BadLogins
         {
@@ -147,8 +161,19 @@ namespace Pult.Tests
                         AnswerClaim(stream, Encoding.UTF8.GetString(body));
                         return;
                     }
+                    if (method == "POST" && path == "/v2/claims/" + pair)
+                    {
+                        AnswerJoin(stream, Encoding.UTF8.GetString(body));
+                        return;
+                    }
                     if (method == "POST" && path == prefix + "challenge")
                     {
+                        KeyValuePair<int, string> planned = Planned(Json.String(Json.ParseObject(Encoding.UTF8.GetString(body)), "from") == "phone" ? "phone:challenge" : "challenge", 0, null);
+                        if (planned.Key != 0)
+                        {
+                            Answer(stream, planned.Key, planned.Value);
+                            return;
+                        }
                         int number = Interlocked.Increment(ref challenges);
                         Answer(stream, 200, "{\"challenge\":\"ch" + number + "\",\"ttl\":60}");
                         return;
@@ -162,15 +187,14 @@ namespace Pult.Tests
                     {
                         string op = path.Substring(prefix.Length);
                         long n = long.Parse(Header(headers, "Pult-N") ?? "0");
+                        string side = Header(headers, "Pult-From");
                         string signed = SignedStrings.Post(op, pair, Header(headers, "Pult-From"), Header(headers, "Pult-Stream"), n, body);
-                        bool valid = P256.Verify(pcSign, Encoding.UTF8.GetBytes(signed), Base64Url.Decode(Header(headers, "Pult-Sig")));
-                        KeyValuePair<int, string> reply = new KeyValuePair<int, string>(op == "messages" ? 202 : 200, "{}");
-                        lock (gate)
-                        {
-                            posts.Add(new RecordedPost(op, Header(headers, "Pult-Stream"), n, valid, Encoding.UTF8.GetString(body)));
-                            Queue<KeyValuePair<int, string>> plan;
-                            if (planned.TryGetValue(op, out plan) && plan.Count > 0) reply = plan.Dequeue();
-                        }
+                        bool valid = P256.Verify(SignOf(side), Encoding.UTF8.GetBytes(signed), Base64Url.Decode(Header(headers, "Pult-Sig")));
+                        string text = Encoding.UTF8.GetString(body);
+                        string kind = side == "phone" ? "phone:" + op : op;
+                        lock (gate) posts.Add(new RecordedPost(kind, Header(headers, "Pult-Stream"), n, valid, text));
+                        KeyValuePair<int, string> reply = Planned(kind, op == "messages" ? 202 : 200, "{}");
+                        if (valid && reply.Key < 300 && phoneSign != null) Pass(side, op, text);
                         Answer(stream, valid ? reply.Key : 401, valid ? reply.Value : "{\"error\":\"bad_signature\"}");
                         return;
                     }
@@ -188,6 +212,54 @@ namespace Pult.Tests
             }
         }
 
+        private KeyValuePair<int, string> Planned(string op, int status, string body)
+        {
+            lock (gate)
+            {
+                Queue<KeyValuePair<int, string>> plan;
+                return planned.TryGetValue(op, out plan) && plan.Count > 0 ? plan.Dequeue() : new KeyValuePair<int, string>(status, body);
+            }
+        }
+
+        private byte[] SignOf(string side)
+        {
+            return side == "phone" ? phoneSign : pcSign;
+        }
+
+        private void Pass(string side, string op, string body)
+        {
+            Dictionary<string, object> content = StrictJson.TryParseObject(body);
+            lock (gate)
+            {
+                if (op == "acks" && side == "phone")
+                {
+                    foreach (object id in Json.Items(content, "ids")) phoneQueued.Remove((string)id);
+                }
+                if (op != "messages" || Loses(side)) return;
+                string item = "event: message\ndata: " + body + "\n\n";
+                if (side == "phone") live.Add(item);
+                else
+                {
+                    phoneLive.Add(item);
+                    if (Json.Long(content, "ttl", 0) > 0) phoneQueued[Json.String(content, "id")] = item;
+                }
+            }
+        }
+
+        private void AnswerJoin(NetworkStream stream, string body)
+        {
+            KeyValuePair<int, string> reply = Planned("join", 200, "{\"pair\":\"" + pair + "\"}");
+            if (reply.Key == 200)
+            {
+                Dictionary<string, object> claim = Json.ParseObject(body);
+                phoneSign = P256.ParsePoint(Json.String(claim, "phone_sign"));
+                string signal = RelayTests.PairSignal(Json.String(claim, "phone_sign"), Json.String(claim, "phone_agree"), Json.String(claim, "tag"));
+                Queue(signal);
+                Push(signal);
+            }
+            Answer(stream, reply.Key, reply.Value);
+        }
+
         private void AnswerClaim(NetworkStream stream, string body)
         {
             lock (gate)
@@ -202,6 +274,9 @@ namespace Pult.Tests
                 pcSign = P256.ParsePoint(Json.String(Json.ParseObject(body), "pc_sign"));
                 pair = "claim-" + ++claims;
                 live.Clear();
+                phoneSign = null;
+                phoneLive.Clear();
+                phoneQueued.Clear();
                 queued.Clear();
                 streamGone = null;
             }
@@ -215,39 +290,61 @@ namespace Pult.Tests
                 Answer(stream, 410, streamGone);
                 return;
             }
+            string side = Header(headers, "Pult-From");
+            bool isPhone = side == "phone";
+            KeyValuePair<int, string> planned = Planned(isPhone ? "phone:stream" : "stream", 0, null);
+            if (planned.Key != 0)
+            {
+                Answer(stream, planned.Key, planned.Value);
+                return;
+            }
             string challenge = Header(headers, "Pult-Challenge");
             string login = SignedStrings.Login(pair, Header(headers, "Pult-From"), challenge ?? "");
-            if (challenge == null || !P256.Verify(pcSign, Encoding.UTF8.GetBytes(login), Base64Url.Decode(Header(headers, "Pult-Sig"))))
+            if (challenge == null || !P256.Verify(SignOf(side), Encoding.UTF8.GetBytes(login), Base64Url.Decode(Header(headers, "Pult-Sig"))))
             {
                 Interlocked.Increment(ref badLogins);
                 Answer(stream, 401, "{\"error\":\"bad_signature\"}");
                 return;
             }
-            int number = Interlocked.Increment(ref streams);
-            Write(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
-            Write(stream, "event: server\ndata: {\"type\":\"session\",\"stream\":\"st" + number + "\"}\n\n");
-            List<string> backlog;
-            lock (gate) backlog = new List<string>(queued);
-            foreach (string item in backlog) Write(stream, item);
-            int sentLive;
-            lock (gate) sentLive = live.Count;
-            while (!stopped && client.Connected && Streams == number && streamGone == null)
+            List<string> source = isPhone ? phoneLive : live;
+            int number = isPhone ? Interlocked.Increment(ref phoneStreams) : Interlocked.Increment(ref streams);
+            if (isPhone && Interlocked.Increment(ref phoneStreamsOpen) > 1) Interlocked.Increment(ref PhoneStreamsCut);
+            string own = pair;
+            try
             {
-                Thread.Sleep(50);
-                List<string> fresh = null;
+                List<string> backlog;
+                int sentLive;
                 lock (gate)
                 {
-                    if (live.Count > sentLive)
-                    {
-                        fresh = live.GetRange(sentLive, live.Count - sentLive);
-                        sentLive = live.Count;
-                    }
+                    backlog = new List<string>(isPhone ? (IEnumerable<string>)phoneQueued.Values : queued);
+                    sentLive = source.Count;
                 }
-                if (fresh != null)
+                Write(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                Write(stream, "event: server\ndata: {\"type\":\"session\",\"stream\":\"st" + (isPhone ? "-phone-" : "") + number + "\"}\n\n");
+                foreach (string item in backlog) Write(stream, item);
+                while (!stopped && client.Connected && (isPhone ? PhoneStreams : Streams) == number && streamGone == null && (!isPhone || pair == own))
                 {
-                    foreach (string item in fresh) Write(stream, item);
+                    Thread.Sleep(isPhone ? 5 : 50);
+                    if (isPhone && client.Client.Poll(0, SelectMode.SelectRead)) return;
+                    List<string> fresh = null;
+                    lock (gate)
+                    {
+                        if (source.Count > sentLive)
+                        {
+                            fresh = source.GetRange(sentLive, source.Count - sentLive);
+                            sentLive = source.Count;
+                        }
+                    }
+                    if (fresh != null)
+                    {
+                        foreach (string item in fresh) Write(stream, item);
+                    }
+                    else Write(stream, ": keepalive\n\n");
                 }
-                else Write(stream, ": keepalive\n\n");
+            }
+            finally
+            {
+                if (isPhone) Interlocked.Decrement(ref phoneStreamsOpen);
             }
         }
 

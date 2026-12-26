@@ -4,6 +4,7 @@ import socket
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -13,9 +14,9 @@ from bench import Bench  # noqa: E402,F401
 from pult import Pult  # noqa: E402
 from tools.pult_testclient import ClientError, Phone  # noqa: E402
 
-PART_BYTES = 40000
 PING_SECONDS = 10
-OVER = ("done", "failed", "timeout", "stopped")
+WORKERS = 4
+CODES = {"done": 0, "failed": 1, "timeout": 1, "stopped": 1, "refused": 2, "not_started": 3, "lost": 4}
 
 
 def copy_plugin(target):
@@ -44,18 +45,6 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def split(text, size=PART_BYTES):
-    parts, part, used = [], [], 0
-    for letter in text:
-        cost = len(json.dumps(letter, ensure_ascii=False).encode()) - 2
-        if used + cost > size:
-            parts.append("".join(part))
-            part, used = [], 0
-        part.append(letter)
-        used += cost
-    return parts + ["".join(part)]
-
-
 def until(check, what, seconds=20):
     deadline = time.time() + seconds
     while time.time() < deadline:
@@ -68,7 +57,7 @@ def until(check, what, seconds=20):
 class Link:
     def __init__(self, plugin, pult, host):
         self.plugin, self.pult, self.host = plugin, pult, host
-        self.replies, self.own, self.hello, self.synced, self.closed = {}, set(), None, False, False
+        self.creates, self.replies, self.own, self.hello, self.synced, self.closed = {}, {}, set(), None, False, False
         self.writing = threading.Lock()
         threading.Thread(target=self.pump, args=(plugin, self.from_plugin), daemon=True).start()
         threading.Thread(target=self.pump, args=(pult, self.to_plugin), daemon=True).start()
@@ -87,12 +76,17 @@ class Link:
                 pass
 
     def to_plugin(self, line):
+        command = json.loads(line)
+        if command["type"] == "create":
+            self.creates[command["id"]] = command["task"]
         with self.writing:
             self.plugin.sendall(line)
 
     def from_plugin(self, line):
         message = json.loads(line)
         kind = message["type"]
+        if kind == "reply" and message["id"] in self.creates and "thread" in message:
+            self.host.tasks[self.creates[message["id"]]] = message["thread"]
         if kind == "reply" and message["id"] in self.own:
             self.replies[message["id"]] = message
             return
@@ -145,7 +139,7 @@ class Remote:
 class Host:
     def __init__(self, bench, name, relay, folders):
         self.relay, self.folders = relay, folders
-        self.links, self.threads, self.requests, self.log, self.seen = [], {}, {}, [], set()
+        self.links, self.tasks, self.threads, self.requests, self.log, self.seen = [], {}, {}, {}, [], set()
         self.pult, self.port = Pult(bench, name), free_port()
         self.server = socket.create_server(("127.0.0.1", 0))
         self.pult.configure(hook_port=self.port, server=relay)
@@ -196,9 +190,6 @@ class Host:
             self.seen.add(key)
         self.log.append((time.time(), message))
 
-    def move(self, relay):
-        self.pult.configure(hook_port=self.port, server=relay)
-
     def phone(self):
         folders = [part for folder in self.folders for part in ("--folder", str(folder))]
         self.pult.command("pair", *folders)
@@ -215,106 +206,105 @@ class Host:
         self.server.close()
 
 
-class Client:
+class Stranger:
     def __init__(self, host):
-        self.host, self.peer, self.turn, self.logins, self.answers = host, None, threading.Lock(), 0, {}
+        self.host = host
 
-    def enter(self):
-        answer = self.host.pult.command("client-pair", *([self.peer.pair] if self.peer else []))
-        if not answer["ok"]:
-            raise ClientError(answer)
-        if "offer" in answer:
-            self.peer = Phone()
-            self.peer.scan(json.dumps(answer["offer"]))
-            self.peer.await_hello()
-        else:
-            self.peer.login()
-        self.logins += 1
+    def exchange(self, message, question):
+        peer = Phone()
+        peer.scan(json.dumps(self.host.pult.command("client-pair")["offer"]))
+        peer.await_hello()
+        try:
+            for body in (message, question):
+                status, data, _ = peer.send(body, 0)
+                if status != 202 or data.get("delivered") is False:
+                    raise ClientError(f"{status} {data}")
+            return until(lambda: next((body for kind, body in [peer.receive(20, ack=False)] if kind == "message" and body.get("task") == question["task"]), None), "answer")
+        finally:
+            peer.close()
 
-    def exchange(self, *bodies, seconds=20):
-        with self.turn:
-            self.enter()
-            try:
-                answer = None
-                for body in bodies:
-                    status, data, _ = self.peer.send(body, 0)
-                    if status != 202 or data.get("delivered") is False:
-                        raise ClientError(f"{status} {data}")
-                    if body["type"] not in ("task_part", "permission_response"):
-                        answer = self.receive(body["task"], seconds)
-                return answer
-            finally:
-                self.peer.close()
 
-    def receive(self, name, seconds):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            kind, body = self.peer.receive(deadline - time.time(), ack=False)
-            if kind == "message" and body.get("task") == name:
-                return body
-            if kind == "eof":
-                raise ClientError("the pair is closed")
-        raise TimeoutError("answer")
+class Run:
+    def __init__(self, process, name, out):
+        self.process, self.name, self.out = process, name, out
 
-    def ask(self, kind, name, **fields):
-        return self.exchange({"type": kind, "task": name, **fields})
+    @property
+    def goes_on(self):
+        return self.process.poll() is None
 
-    def give(self, text, folder, mode, title="Задача из опыта", thread=None, **fields):
-        name = secrets.token_urlsafe(16)
-        parts = split(text)
-        bodies = [{"type": "task_part", "task": name, "part": number, "text": part} for number, part in enumerate(parts, 1)]
-        place = {"thread": thread} if thread else {"folder": str(folder), "mode": mode, "title": title, **fields}
-        self.answers[name] = self.exchange(*bodies, {"type": "task", "task": name, "agent": self.host.link().hello["agent"], "parts": len(parts), "timeout": 600, **place})
-        return name
+    def end(self, seconds=60):
+        printed, _ = self.process.communicate(timeout=seconds)
+        result = json.loads(printed.decode("utf-8"))
+        if self.process.returncode != result["exit_code"] or CODES[result["status"]] != result["exit_code"]:
+            raise AssertionError(f"code {self.process.returncode}: {result}")
+        if json.loads((self.out / "result.json").read_text("utf-8")) != result:
+            raise AssertionError(f"result.json is not what is printed: {result}")
+        if (self.out / "answer.md").is_file() != (result["exit_code"] < 2):
+            raise AssertionError(f"answer.md: {result}")
+        if result["exit_code"] < 2:
+            result["text"] = (self.out / "answer.md").read_bytes().decode("utf-8")
+            result["events"] = [json.loads(line) for line in (self.out / "events.jsonl").read_text("utf-8").splitlines()]
+        return result
 
-    def outcome(self, name, seconds=30):
-        def known():
-            answer = self.ask("get_task", name)
-            return answer if answer["type"] == "task_refused" or "thread" in answer or answer["state"] in OVER else None
-        return until(known, "outcome", seconds)
+
+class Client:
+    def __init__(self, host, agent):
+        self.host, self.agent, self.root = host, agent, host.pult.root / "итоги команд"
+
+    def give(self, text, folder, mode, thread=None, model=None, title="Задача из опыта"):
+        out = self.root / secrets.token_hex(4)
+        out.mkdir(parents=True)
+        (out / "задание.txt").write_text(text, encoding="utf-8", newline="")
+        place = ["--thread", thread] if thread else ["--cwd", str(folder), "--mode", mode, "--title", title]
+        process = self.host.pult.task("run", "--agent", self.agent, "--prompt-file", str(out / "задание.txt"),
+                                      "--timeout", "600", "--out", str(out), *place, *(["--model", model] if model else []))
+        first = process.stderr.readline().decode("utf-8")
+        if not first:
+            raise RuntimeError(process.stdout.read().decode("utf-8"))
+        return Run(process, json.loads(first)["task"], out)
 
     def start(self, *args, **fields):
-        name = self.give(*args, **fields)
-        answer = self.outcome(name)
-        if answer["type"] == "task_refused":
-            raise RuntimeError(answer)
-        return name, answer["thread"]
+        run = self.give(*args, **fields)
+        return run, until(lambda: self.host.tasks.get(run.name), "thread", 30)
+
+    def wait(self, name):
+        out = self.root / secrets.token_hex(4)
+        return Run(self.host.pult.task("wait", name, "--out", str(out)), name, out)
+
+    def stop(self, run):
+        printed, _ = self.host.pult.task("stop", run.name).communicate(timeout=70)
+        result = json.loads(printed.decode("utf-8"))
+        if (result["exit_code"], result["status"]) != (0, "stopped"):
+            raise AssertionError(result)
+        return run.end()["status"]
 
     def ended(self, thread, seconds=30):
         return until(lambda: self.host.threads.get(thread, {}).get("status") in ("done", "error"), "end of the turn", seconds)
 
-    def result(self, name):
-        state = self.ask("get_task", name)
-        if state.get("state") not in OVER:
-            return state
-        whole, part, parts = "", 1, 1
-        while part <= parts:
-            answer = self.ask("get_task_result", name, part=part)
-            state = {**{key: value for key, value in answer.items() if key != "type"}, **state}
-            whole, part, parts = whole + answer["text"], part + 1, answer["parts"]
-        return {**state, "text": whole}
 
-    def events(self, name):
-        entries, more = [], True
-        while more:
-            answer = self.ask("get_task_events", name, after=len(entries))
-            entries, more = entries + answer["entries"], answer["more"]
-        return entries
+class Checks:
+    def __init__(self, only):
+        self.only, self.failed, self.pool, self.waiting = only, [], ThreadPoolExecutor(WORKERS), []
 
-    def finished(self, name, seconds=30, pause=0.3):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            if self.ask("get_task", name).get("state") not in ("working", "waiting"):
-                return self.result(name)
-            time.sleep(pause)
-        raise TimeoutError("end of the task")
+    def together(self, name):
+        return lambda action: self.waiting.append(self.pool.submit(self.run, name, action))
 
-    def interrupt(self, name):
-        self.ask("stop_task", name)
-        return self.finished(name)["state"]
+    def alone(self, name):
+        def wrap(action):
+            self.gather()
+            self.run(name, action)
+        return wrap
 
-    def delete_pair(self):
-        with self.turn:
-            self.peer.login()
-            self.peer.delete("user")
-            self.peer.close()
+    def gather(self):
+        while self.waiting:
+            self.waiting.pop(0).result()
+
+    def run(self, name, action):
+        if self.only and action.__name__ not in self.only:
+            return
+        started = time.time()
+        try:
+            print(f"[ok] {name} ({action() or ''}) {time.time() - started:.1f}s", flush=True)
+        except Exception as error:
+            self.failed.append(name)
+            print(f"[НЕТ] {action.__name__}: {name}: {type(error).__name__} {str(error)[:700]}", flush=True)

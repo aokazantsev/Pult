@@ -39,7 +39,9 @@ namespace Pult
             Stream output = OpenOutput();
             try
             {
-                return ControlClient.Run(args, output, Application.ExecutablePath);
+                return args[0] == TaskCall.Command
+                    ? TaskCommand.Run(args, output, Console.OpenStandardError())
+                    : ControlClient.Run(args, output, Application.ExecutablePath);
             }
             catch (Exception error)
             {

@@ -118,7 +118,7 @@ namespace Pult
                 switch (option)
                 {
                     case "--folder":
-                        string folder = ResolveFolder(value, workingDirectory);
+                        string folder = ResolvePath(value, workingDirectory);
                         if (folder == null) return "--folder is not a folder path: " + value;
                         if (Folders.Count >= MaxFolders) return "too many folders, at most " + MaxFolders;
                         Folders.Add(folder);
@@ -192,7 +192,7 @@ namespace Pult
             return symbol == '\\' || symbol == '/';
         }
 
-        private static string ResolveFolder(string value, string workingDirectory)
+        public static string ResolvePath(string value, string workingDirectory)
         {
             string trimmed = value.Trim();
             if (trimmed.Length == 0) return null;
