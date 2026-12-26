@@ -85,7 +85,8 @@ Pult.exe status
 - [Архитектура и протокол](docs/ARCHITECTURE.md), [чек-лист живой проверки](docs/CHECKLIST.md)
 - [Управление `Pult.exe` командами](docs/CONTROL.md), [сопряжение через adb](docs/ADB-PAIRING.md)
 - [Решения](docs/DECISIONS.md), [открытые факты платформы](docs/FACTS.md),
-  [детали реализации по этапам](docs/IMPLEMENTATION.md), [что умеют агенты](docs/AGENTS-DESIGN.md)
+  [детали реализации по этапам](docs/IMPLEMENTATION.md), [что умеют агенты](docs/AGENTS-DESIGN.md),
+  [задачи между агентами — проект](docs/PC-CLIENT-DESIGN.md)
 
 ## Лицензия
 
