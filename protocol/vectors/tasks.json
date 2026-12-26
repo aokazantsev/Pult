@@ -732,6 +732,95 @@
       {"on": {"from_client": {"type": "task_part", "task": "k2", "part": 1, "text": "Прочитай README"}}},
       {"on": {"from_client": {"type": "task", "task": "k2", "agent": "dsh", "parts": 1, "timeout": 60, "thread": "s1"}}, "client": [{"type": "task_refused", "task": "k2", "reason": "busy"}], "agent": []}
     ]},
+    {"name": "the thread is done, its task is not: background work goes on", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"reply": {"to": "create", "task": "k1", "thread": "s1"}}, "agent": [{"to": "a", "type": "history", "thread": "s1", "since": 1000}, {"to": "a", "type": "result", "task": "k1", "thread": "s1"}]},
+      {"on": {"thread": {"link": "a", "thread": "s1", "status": "working"}}},
+      {"on": {"reply": {"to": "result", "task": "k1", "state": "working"}}},
+      {"on": {"reply": {"to": "history", "task": "k1"}}},
+      {"on": {"thread": {"link": "a", "thread": "s1", "status": "done"}}, "agent": [{"to": "a", "type": "result", "task": "k1", "thread": "s1"}]},
+      {"on": {"reply": {"to": "result", "task": "k1", "state": "working"}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k2", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k2", "agent": "dsh", "parts": 1, "timeout": 60, "thread": "s1"}}, "client": [{"type": "task_refused", "task": "k2", "reason": "busy"}], "agent": []}
+    ]},
+    {"name": "only another agent has a task with this thread", "steps": [
+      {"on": {"connect": {"link": "x", "agent": "opencode", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "opencode", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "x", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"reply": {"to": "create", "task": "k1", "thread": "s1"}}, "agent": [{"to": "x", "type": "history", "thread": "s1", "since": 1000}, {"to": "x", "type": "result", "task": "k1", "thread": "s1"}]},
+      {"on": {"reply": {"to": "history", "task": "k1"}}},
+      {"on": {"reply": {"to": "result", "task": "k1", "state": "done", "text": ["Готово"]}}},
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k2", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k2", "agent": "dsh", "parts": 1, "timeout": 60, "thread": "s1"}}, "client": [{"type": "task_refused", "task": "k2", "reason": "thread"}], "agent": []}
+    ]},
+    {"name": "the agent confirms after the end: the stop is still owed", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"from_client": {"type": "stop_task", "task": "k1"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "stop", "task": "k1"}, {"to": "a", "type": "result", "task": "k1"}]},
+      {"on": {"seconds": 10}},
+      {"on": {"from_client": {"type": "get_task", "task": "k1"}}, "client": [{"type": "task_state", "task": "k1", "state": "stopped", "elapsed": 10}]},
+      {"on": {"reply": {"to": "create", "task": "k1", "thread": "s1"}}, "agent": []},
+      {"on": {"disconnect": "a"}},
+      {"on": {"connect": {"link": "b", "agent": "dsh", "can": ["send", "interrupt", "create"]}}, "agent": [{"to": "b", "type": "stop", "task": "k1"}]}
+    ]},
+    {"name": "the client has a task, but in another thread", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"reply": {"to": "create", "task": "k1", "thread": "s1"}}, "agent": [{"to": "a", "type": "history", "thread": "s1", "since": 1000}, {"to": "a", "type": "result", "task": "k1", "thread": "s1"}]},
+      {"on": {"thread": {"link": "a", "thread": "s1", "status": "working"}}},
+      {"on": {"reply": {"to": "result", "task": "k1", "state": "working"}}},
+      {"on": {"reply": {"to": "history", "task": "k1"}}},
+      {"on": {"thread": {"link": "a", "thread": "s1", "status": "done"}}, "agent": [{"to": "a", "type": "result", "task": "k1", "thread": "s1"}]},
+      {"on": {"reply": {"to": "result", "task": "k1", "state": "done", "text": ["Готово"]}}},
+      {"on": {"thread": {"link": "a", "thread": "s7", "status": "done"}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k2", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k2", "agent": "dsh", "parts": 1, "timeout": 60, "thread": "s7"}}, "client": [{"type": "task_refused", "task": "k2", "reason": "thread"}], "agent": []}
+    ]},
+    {"name": "a refused thread stays not of the client", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"thread": {"link": "a", "thread": "s7", "status": "done"}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 60, "thread": "s7"}}, "client": [{"type": "task_refused", "task": "k1", "reason": "thread"}], "agent": []},
+      {"on": {"from_client": {"type": "task_part", "task": "k2", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k2", "agent": "dsh", "parts": 1, "timeout": 60, "thread": "s7"}}, "client": [{"type": "task_refused", "task": "k2", "reason": "thread"}], "agent": []}
+    ]},
+    {"name": "the second create fails after the end: the stop is still owed", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"disconnect": "a"}},
+      {"on": {"connect": {"link": "b", "agent": "dsh", "can": ["send", "interrupt", "create"]}}, "agent": [{"to": "b", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"from_client": {"type": "stop_task", "task": "k1"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "b", "type": "stop", "task": "k1"}, {"to": "b", "type": "result", "task": "k1"}]},
+      {"on": {"seconds": 10}},
+      {"on": {"from_client": {"type": "get_task", "task": "k1"}}, "client": [{"type": "task_state", "task": "k1", "state": "stopped", "elapsed": 10}]},
+      {"on": {"reply": {"to": "create", "task": "k1", "error": "failed"}}},
+      {"on": {"disconnect": "b"}},
+      {"on": {"connect": {"link": "c", "agent": "dsh", "can": ["send", "interrupt", "create"]}}, "agent": [{"to": "c", "type": "stop", "task": "k1"}]}
+    ]},
+    {"name": "another agent connects: nothing is repeated", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"connect": {"link": "x", "agent": "opencode", "can": ["send", "interrupt", "create"]}}, "agent": []}
+    ]},
+    {"name": "another agent connects: the stop is not for it", "steps": [
+      {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
+      {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
+      {"on": {"from_client": {"type": "task", "task": "k1", "agent": "dsh", "parts": 1, "timeout": 600, "folder": "D:\\work\\demo", "mode": "full"}}, "client": [{"type": "task_state", "task": "k1", "state": "working", "elapsed": 0}], "agent": [{"to": "a", "type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}]},
+      {"on": {"reply": {"to": "create", "task": "k1", "thread": "s1"}}, "agent": [{"to": "a", "type": "history", "thread": "s1", "since": 1000}, {"to": "a", "type": "result", "task": "k1", "thread": "s1"}]},
+      {"on": {"thread": {"link": "a", "thread": "s1", "status": "working"}}},
+      {"on": {"reply": {"to": "result", "task": "k1", "state": "working"}}},
+      {"on": {"reply": {"to": "history", "task": "k1"}}},
+      {"on": {"disconnect": "a"}},
+      {"on": {"seconds": 60}},
+      {"on": {"connect": {"link": "x", "agent": "opencode", "can": ["send", "interrupt", "create"]}}, "agent": []},
+      {"on": {"connect": {"link": "b", "agent": "dsh", "can": ["send", "interrupt", "create"]}}, "agent": [{"to": "b", "type": "stop", "task": "k1", "thread": "s1"}]}
+    ]},
     {"name": "a person works in the thread of an ended task", "steps": [
       {"on": {"connect": {"link": "a", "agent": "dsh", "can": ["send", "interrupt", "create"]}}},
       {"on": {"from_client": {"type": "task_part", "task": "k1", "part": 1, "text": "Прочитай README"}}},
@@ -1262,6 +1351,25 @@
       {"on": {"turn": {"thread": "ses_k1", "by": "task", "task": "k1"}}},
       {"on": {"command": {"type": "stop", "task": "k1"}}, "did": ["interrupt", "set mode ask"], "reply": {}},
       {"on": {"command": {"type": "result", "task": "k1"}}, "did": [], "reply": {"state": "stopped", "text": []}}
+    ]},
+    {"name": "the mode returns while a task of another thread goes on", "keeps_mode": true, "steps": [
+      {"on": {"command": {"type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}}, "did": ["create thread", "set mode full", "prompt"], "reply": {"thread": "ses_k1"}},
+      {"on": {"turn": {"thread": "ses_k1", "by": "task", "task": "k1"}}},
+      {"on": {"command": {"type": "create", "task": "k2", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}}, "did": ["create thread", "set mode full", "prompt"], "reply": {"thread": "ses_k2"}},
+      {"on": {"turn_end": {"thread": "ses_k1", "outcome": "ok"}}, "did": ["set mode ask"]}
+    ]},
+    {"name": "one work starts a turn, the other ends without one during it", "steps": [
+      {"on": {"command": {"type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}}, "did": ["create thread", "prompt"], "reply": {"thread": "ses_k1"}},
+      {"on": {"turn": {"thread": "ses_k1", "by": "task", "task": "k1"}}, "did": []},
+      {"on": {"background": {"task": "k1", "work": "w1", "state": "started"}}},
+      {"on": {"background": {"task": "k1", "work": "w2", "state": "started"}}},
+      {"on": {"turn_end": {"thread": "ses_k1", "outcome": "ok"}}},
+      {"on": {"background": {"task": "k1", "work": "w1", "state": "returned"}}},
+      {"on": {"turn": {"thread": "ses_k1", "by": "background", "task": "k1", "work": "w1"}}},
+      {"on": {"background": {"task": "k1", "work": "w2", "state": "gone"}}},
+      {"on": {"command": {"type": "result", "task": "k1"}}, "did": [], "reply": {"state": "working"}},
+      {"on": {"turn_end": {"thread": "ses_k1", "outcome": "ok"}}},
+      {"on": {"command": {"type": "result", "task": "k1"}}, "did": [], "reply": {"state": "done", "text": []}}
     ]},
     {"name": "stop before the turn begins", "steps": [
       {"on": {"command": {"type": "create", "task": "k1", "folder": "D:\\work\\demo", "mode": "full", "text": ["Прочитай README"]}}, "did": ["create thread", "prompt"], "reply": {"thread": "ses_k1"}},
