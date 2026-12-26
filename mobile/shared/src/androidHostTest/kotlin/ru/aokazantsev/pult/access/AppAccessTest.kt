@@ -13,6 +13,7 @@ import ru.aokazantsev.pult.crypto.JcaCrypto
 import ru.aokazantsev.pult.pairing.PairStore
 import ru.aokazantsev.pult.pairing.StoredPair
 import ru.aokazantsev.pult.session.FakeRelayApi
+import ru.aokazantsev.pult.session.MemoryOutboxStore
 import ru.aokazantsev.pult.session.RelaySession
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -57,7 +58,7 @@ class AppAccessTest {
     private val access = AppAccess(
         clock = ElapsedClock { 0L },
         authenticator = authenticator,
-        session = RelaySession(FakeRelayApi(), EmptyPairStore, NoKeys, JcaCrypto(), ElapsedClock { 0L }, StandardTestDispatcher()),
+        session = RelaySession(FakeRelayApi(), EmptyPairStore, NoKeys, JcaCrypto(), ElapsedClock { 0L }, MemoryOutboxStore(), StandardTestDispatcher()),
     )
 
     @Test

@@ -3,6 +3,7 @@ package ru.aokazantsev.pult.session
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -16,20 +17,28 @@ import ru.aokazantsev.pult.protocol.message.ParseResult
 import ru.aokazantsev.pult.protocol.message.PcMessage
 import ru.aokazantsev.pult.protocol.message.PultMode
 import ru.aokazantsev.pult.protocol.message.RequestKind
+import ru.aokazantsev.pult.protocol.message.ThreadAction
 import ru.aokazantsev.pult.protocol.message.ThreadInfo
 import ru.aokazantsev.pult.protocol.message.ThreadStatus
 import ru.aokazantsev.pult.vectors.Vectors
 
 class SnapshotVectorsTest {
 
-    private val cases = Vectors.load("messages").getValue("snapshot_cases").jsonArray
+    private val vectors = Vectors.load("messages")
+    private val cases = vectors.getValue("snapshot_cases").jsonArray
+    private val agentCases = vectors.getValue("agents").jsonObject.getValue("snapshot_cases").jsonArray
 
     @Test
-    fun everyCaseProducesTheExpectedState() {
+    fun everyCaseProducesTheExpectedState() = check(cases, phoneCommands = false)
+
+    @Test
+    fun everyCaseOfPhoneCommandsProducesTheExpectedState() = check(agentCases, phoneCommands = true)
+
+    private fun check(cases: JsonArray, phoneCommands: Boolean) {
         cases.forEach { case ->
             val obj = case.jsonObject
             val name = JsonFields.string(obj, "name")!!
-            val model = modelFrom(obj.getValue("before").jsonObject)
+            val model = modelFrom(obj.getValue("before").jsonObject, phoneCommands)
             val assembler = SnapshotAssembler()
             var completed: List<PcMessage.Snapshot>? = null
             obj.getValue("parts").jsonArray.forEach { part ->
@@ -43,7 +52,7 @@ class SnapshotVectorsTest {
         }
     }
 
-    private fun modelFrom(state: JsonObject): SessionModel {
+    private fun modelFrom(state: JsonObject, phoneCommands: Boolean): SessionModel {
         val model = SessionModel()
         model.apply(PcMessage.Mode(PultMode.fromWire(JsonFields.string(state, "mode"))))
         state.getValue("threads").jsonObject.forEach { (thread, lastSeq) ->
@@ -65,6 +74,10 @@ class SnapshotVectorsTest {
                 "closed" -> CardState.Closed
                 else -> CardState.Missing
             }
+            if (phoneCommands) {
+                model.outbox.commands[id] = PhoneCommand(id, JsonFields.string(fields, "thread")!!, ThreadAction.Send, "text $id", state = cardState)
+                return@forEach
+            }
             model.cards[id] = RequestCard(
                 requestId = id,
                 thread = JsonFields.string(fields, "thread")!!,
@@ -84,15 +97,18 @@ class SnapshotVectorsTest {
             "mode" to JsonPrimitive(model.mode?.wire.orEmpty()),
             "threads" to JsonObject(model.threads.mapValues { JsonPrimitive(it.value.lastSeq) }),
             "cards" to JsonObject(
-                model.cards.mapValues { (_, card) ->
-                    val fields = linkedMapOf<String, JsonElement>(
-                        "thread" to JsonPrimitive(card.thread),
-                        "state" to JsonPrimitive(card.state.name.lowercase()),
-                    )
-                    if (card.state == CardState.Closed) fields["outcome"] = JsonPrimitive(card.outcome?.wire)
-                    JsonObject(fields)
-                },
+                model.cards.mapValues { (_, card) -> cardOf(card.thread, card.state, card.outcome) } +
+                    model.outbox.commands.mapValues { (_, command) -> cardOf(command.thread, command.state, command.outcome) },
             ),
         ),
     )
+
+    private fun cardOf(thread: String, state: CardState, outcome: Outcome?): JsonObject {
+        val fields = linkedMapOf<String, JsonElement>(
+            "thread" to JsonPrimitive(thread),
+            "state" to JsonPrimitive(state.name.lowercase()),
+        )
+        if (state == CardState.Closed) fields["outcome"] = JsonPrimitive(outcome?.wire)
+        return JsonObject(fields)
+    }
 }

@@ -71,5 +71,5 @@ object MessageParser {
 
     private const val MESSAGE_BYTES = 48_000
     private const val ENUM_LIMIT = 64
-    private val PHONE_ONLY_TYPES = setOf("permission_response", "choice_response", "text_response")
+    private val PHONE_ONLY_TYPES = setOf("permission_response", "choice_response", "text_response", "send_text", "interrupt")
 }

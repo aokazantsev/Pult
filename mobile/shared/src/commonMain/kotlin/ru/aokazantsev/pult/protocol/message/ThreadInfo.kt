@@ -11,4 +11,6 @@ data class ThreadInfo(
     val forkOf: ForkOf? = null,
     val turnNote: TurnNote? = null,
     val lastSeq: Long? = null,
+    val agent: String? = null,
+    val can: Set<ThreadAction> = emptySet(),
 )

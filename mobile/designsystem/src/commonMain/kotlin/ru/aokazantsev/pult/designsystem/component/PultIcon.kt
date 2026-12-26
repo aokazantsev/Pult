@@ -2,6 +2,7 @@ package ru.aokazantsev.pult.designsystem.component
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -40,6 +41,20 @@ fun PultIconButton(
 ) {
     val described = if (stateDescription == null) modifier else modifier.semantics { this.stateDescription = stateDescription }
     IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = described) {
+        PultIcon(icon = icon, contentDescription = contentDescription)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun PultFilledIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    FilledIconButton(onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = modifier, enabled = enabled) {
         PultIcon(icon = icon, contentDescription = contentDescription)
     }
 }

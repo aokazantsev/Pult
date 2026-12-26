@@ -13,6 +13,7 @@ fun PultTextField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     OutlinedTextField(
@@ -22,6 +23,7 @@ fun PultTextField(
         modifier = modifier,
         singleLine = singleLine,
         minLines = minLines,
+        maxLines = maxLines,
         keyboardOptions = keyboardOptions,
     )
 }

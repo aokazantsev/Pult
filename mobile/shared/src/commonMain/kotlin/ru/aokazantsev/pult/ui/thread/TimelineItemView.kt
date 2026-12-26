@@ -14,18 +14,20 @@ import ru.aokazantsev.pult.ui.render.UntrustedLine
 fun TimelineItemView(
     item: TimelineItem,
     draft: String?,
+    agent: String?,
     onAllow: (String) -> Unit,
     onDeny: (String) -> Unit,
     onChoose: (String, List<ChoiceAnswer>) -> Unit,
     onSendText: (String, String) -> Unit,
 ) {
     when (item) {
-        is TimelineItem.Entry -> FeedEntryView(item.entry)
+        is TimelineItem.Entry -> FeedEntryView(item.entry, agent)
         is TimelineItem.ToolStep -> ToolStepView(item.call, item.result)
         is TimelineItem.Unrecognized -> NoteView("часть записей не распознана (${item.count})")
         is TimelineItem.Gap -> NoteView("пропущены записи (${item.missing})")
         TimelineItem.EarlyMissing -> NoteView("ранние записи не показаны")
         TimelineItem.LateMissing -> NoteView("последние записи не загружены")
+        is TimelineItem.Outgoing -> OutgoingView(item.command)
         is TimelineItem.Card -> RequestCardView(
             card = item.card,
             draft = draft,

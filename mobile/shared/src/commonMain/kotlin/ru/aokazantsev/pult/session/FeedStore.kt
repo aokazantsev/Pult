@@ -35,6 +35,8 @@ class FeedStore(private val keepPerThread: Int = KEEP_PER_THREAD) {
         return slice
     }
 
+    fun newest(thread: String): Long = stored[thread]?.keys?.maxOrNull() ?: 0L
+
     fun position(thread: String): Long? {
         val bucket = stored[thread]?.takeIf { it.isNotEmpty() } ?: return null
         val sorted = bucket.keys.sorted()

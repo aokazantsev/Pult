@@ -2,10 +2,12 @@ package ru.aokazantsev.pult.session
 
 import ru.aokazantsev.pult.protocol.Outcome
 import ru.aokazantsev.pult.protocol.message.ClosedOutcome
+import ru.aokazantsev.pult.protocol.message.FeedEntry
 import ru.aokazantsev.pult.protocol.message.FeedPosition
 import ru.aokazantsev.pult.protocol.message.PcMessage
 import ru.aokazantsev.pult.protocol.message.PultMode
 import ru.aokazantsev.pult.protocol.message.Request
+import ru.aokazantsev.pult.protocol.message.ThreadAction
 import ru.aokazantsev.pult.protocol.message.ThreadInfo
 import ru.aokazantsev.pult.protocol.message.ThreadStatus
 
@@ -14,6 +16,7 @@ class SessionModel {
     internal val threads = LinkedHashMap<String, ThreadInfo>()
     internal val cards = LinkedHashMap<String, RequestCard>()
     internal val feeds = FeedStore()
+    internal val outbox = Outbox()
     private val drafts = HashMap<String, String>()
     private val unknownTypes = ArrayList<String>()
 
@@ -29,9 +32,13 @@ class SessionModel {
             is PcMessage.Feed -> {
                 ensureThread(message.thread, title = null)
                 feeds.add(message.thread, message.entries)
+                outbox.settle(message.thread, entriesOf(message.thread))
             }
             is Request -> applyRequest(message)
-            is PcMessage.Resolved -> cards[message.requestId]?.let { close(it, message.outcome) }
+            is PcMessage.Resolved -> {
+                cards[message.requestId]?.let { close(it, message.outcome) }
+                closeCommand(message.requestId, message.outcome)
+            }
             is PcMessage.Mode -> mode = message.mode
             is PcMessage.Unknown -> rememberUnknown(message.type)
             is PcMessage.Snapshot, is PcMessage.Hello -> Unit
@@ -62,7 +69,7 @@ class SessionModel {
             closedIds.add(outcome.requestId)
             val existing = cards[outcome.requestId]
             if (existing == null) {
-                cards[outcome.requestId] = closedCard(outcome)
+                if (!outcome.kind.isFromPhone) cards[outcome.requestId] = closedCard(outcome)
             } else if (existing.state != CardState.Closed) {
                 close(existing, outcome.outcome)
             }
@@ -70,6 +77,8 @@ class SessionModel {
         cards.replaceAll { id, card ->
             if (card.isWaiting && id !in openIds && id !in closedIds) card.copy(state = CardState.Missing) else card
         }
+        outbox.applySnapshot(incoming.keys, parts.flatMap { it.outcomes }, ::entriesOf)
+        incoming.values.forEach(::forgetStop)
         snapshotApplied = true
     }
 
@@ -93,6 +102,20 @@ class SessionModel {
         if (card.request is Request.Text && sent != null) drafts[card.thread] = sent
     }
 
+    fun command(requestId: String, thread: String, action: ThreadAction, text: String = ""): PhoneCommand? {
+        val info = threads[thread] ?: return null
+        val allowed = mode == PultMode.Phone && action in info.can &&
+            (action != ThreadAction.Interrupt || info.status == ThreadStatus.Working)
+        if (!allowed) return null
+        val afterSeq = maxOf(info.lastSeq ?: 0L, feeds.newest(thread))
+        return PhoneCommand(requestId, thread, action, text, afterSeq).also(outbox::add)
+    }
+
+    fun closeCommand(requestId: String, outcome: Outcome) {
+        val command = outbox.commands[requestId] ?: return
+        outbox.close(requestId, outcome, entriesOf(command.thread))
+    }
+
     fun feedPositions(): List<FeedPosition> = threads.keys.map { FeedPosition(it, feeds.position(it) ?: 0L) }
 
     fun reset() {
@@ -100,6 +123,7 @@ class SessionModel {
         cards.clear()
         feeds.clear()
         drafts.clear()
+        outbox.clear()
         unknownTypes.clear()
         mode = null
         snapshotApplied = false
@@ -113,6 +137,8 @@ class SessionModel {
             slices = threads.values.associate { it.thread to feeds.slice(it.thread, it.lastSeq) },
             cards = byThread,
             drafts = drafts.toMap(),
+            commands = outbox.commandsByThread(),
+            inputs = outbox.drafts(),
             unknownTypes = unknownTypes.toList(),
             snapshotApplied = snapshotApplied,
         )
@@ -121,7 +147,14 @@ class SessionModel {
     private fun applyThread(info: ThreadInfo) {
         val previous = threads[info.thread]
         threads[info.thread] = info.copy(lastSeq = info.lastSeq ?: previous?.lastSeq)
+        forgetStop(info)
     }
+
+    private fun forgetStop(info: ThreadInfo) {
+        if (info.status != ThreadStatus.Working) outbox.stopWaitingForStop(info.thread)
+    }
+
+    private fun entriesOf(thread: String): List<FeedEntry> = feeds.slice(thread, threads[thread]?.lastSeq).entries
 
     private fun applyRequest(request: Request) {
         ensureThread(request.thread, request.title)

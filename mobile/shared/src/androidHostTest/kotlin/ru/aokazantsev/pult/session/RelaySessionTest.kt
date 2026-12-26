@@ -30,6 +30,7 @@ import ru.aokazantsev.pult.protocol.JsonFields
 import ru.aokazantsev.pult.protocol.OpenResult
 import ru.aokazantsev.pult.protocol.SseEvent
 import ru.aokazantsev.pult.protocol.StrictJson
+import ru.aokazantsev.pult.protocol.message.ThreadAction
 import ru.aokazantsev.pult.relay.RelayResponse
 import ru.aokazantsev.pult.vectors.FixedKeys
 
@@ -86,12 +87,13 @@ class RelaySessionTest {
 
     private val api = FakeRelayApi()
     private val keyStore = FixedKeyStore(phoneKeys)
+    private val outboxStore = MemoryOutboxStore()
     private var counter = 0
 
     private lateinit var session: RelaySession
 
     private fun TestScope.newSession(store: PairStore): RelaySession =
-        RelaySession(api, store, keyStore, crypto, ElapsedClock { testScheduler.currentTime }, StandardTestDispatcher(testScheduler)).also { session = it }
+        RelaySession(api, store, keyStore, crypto, ElapsedClock { testScheduler.currentTime }, outboxStore, StandardTestDispatcher(testScheduler)).also { session = it }
 
     private fun runSessionTest(block: suspend TestScope.() -> Unit) = runTest {
         try {
@@ -275,10 +277,12 @@ class RelaySessionTest {
     @Test
     fun unpairWithClosedStreamStillReachesThePc() = runSessionTest {
         val store = MemoryPairStore(pair)
+        outboxStore.save(pair.pair, StoredOutbox(drafts = mapOf("t1" to "typed")))
         newSession(store)
         session.unpair()
         runCurrent()
         assertEquals(1, api.urls("/delete").size)
+        assertNull(outboxStore.saved)
         assertNull(store.pair.value)
         assertEquals(ConnectionState.PairEnded(PairEndReasons.PHONE_UNPAIRED), session.state.value.connection)
     }
@@ -574,7 +578,238 @@ class RelaySessionTest {
         assertEquals(2, helloCount())
     }
 
+    private suspend fun TestScope.connectToAgent(status: String = "working") {
+        connect()
+        api.emit(agentSnapshot(status))
+        runCurrent()
+    }
+
+    private fun agentSnapshot(status: String, mode: String = "phone", outcomes: String = "") = pcMessage(
+        """{"type":"snapshot","snapshot":"s${++counter}","part":1,"last":true,"mode":"$mode","threads":[{$AGENT_THREAD"status":"$status","last_seq":0}],"outcomes":[$outcomes]}""",
+    )
+
+    private fun commandPosts(type: String): List<FakeRelayApi.Call> = api.urls("/messages").filter {
+        val opened = codec.open(it.body.decodeToString(), pair.pair, ownSide = "pc", keys = direction)
+        JsonFields.string(assertIs<OpenResult.Opened>(opened).envelope.inner, "type") == type
+    }
+
+    private fun command(): PhoneCommand = session.state.value.content.commands.getValue("t1").last()
+
+    private fun draft(): String = session.state.value.content.inputs["t1"]?.text.orEmpty()
+
+    @Test
+    fun textGoesToTheThreadWithItsOwnIdAndLifetime() = runSessionTest {
+        connectToAgent(status = "done")
+        session.saveDraft("t1", "one", 0)
+        session.sendText("t1", "one", 0)
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        val posts = commandPosts("send_text")
+        assertEquals(listOf(600L, 600L), posts.map(::envelopeTtl))
+        val sent = sentByPhone().filter { JsonFields.string(it, "type") == "send_text" }
+        assertEquals(2, sent.map { JsonFields.string(it, "request_id") }.toSet().size)
+        assertTrue(sent.all { JsonFields.string(it, "request_id")!!.length == 22 && JsonFields.string(it, "thread") == "t1" })
+        assertEquals(CardState.Sent, command().state)
+        assertEquals("", draft())
+        assertEquals(emptyMap(), outboxStore.saved?.drafts)
+    }
+
+    @Test
+    fun textIsSavedBeforeItIsSent() = runSessionTest {
+        connectToAgent()
+        api.hangPosts = setOf("/messages")
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        val saved = outboxStore.saved!!.commands.single()
+        assertEquals(CardState.Sending, saved.state)
+        assertTrue(saved.attempted)
+    }
+
+    @Test
+    fun repeatedDeliveryOfTheTextUsesTheSameEnvelope() = runSessionTest {
+        connectToAgent()
+        api.failMessagePosts = 2
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        advanceTimeBy(2 * DELIVERY_BACKOFF_MS + 1)
+        runCurrent()
+        val posts = commandPosts("send_text")
+        assertEquals(3, posts.size)
+        assertEquals(1, posts.map { it.body.decodeToString() }.toSet().size)
+        assertEquals(CardState.Sent, command().state)
+    }
+
+    @Test
+    fun textsKeepTheirOrderWhileTheFirstIsRepeated() = runSessionTest {
+        connectToAgent()
+        api.failMessagePosts = 1
+        session.sendText("t1", "one", 0)
+        session.sendText("t1", "two", 0)
+        runCurrent()
+        advanceTimeBy(DELIVERY_BACKOFF_MS + 1)
+        runCurrent()
+        val texts = sentByPhone().mapNotNull { JsonFields.string(it, "text") }
+        assertEquals(listOf("one", "one", "two"), texts)
+    }
+
+    @Test
+    fun refusedTextReturnsToTheField() = runSessionTest {
+        connectToAgent()
+        api.failMessagePosts = 1
+        api.failStatus = 400
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        assertTrue(command().failed)
+        assertEquals("one", draft())
+    }
+
+    @Test
+    fun textWithoutAnswerOfTheServerMayHaveArrived() = runSessionTest {
+        connectToAgent()
+        api.hangPosts = setOf("/messages")
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        advanceTimeBy(5 * POST_TIMEOUT_MS + 1)
+        runCurrent()
+        assertEquals(CardState.Missing, command().state)
+        assertEquals("", draft())
+    }
+
+    @Test
+    fun textThatNeverLeftThePhoneReturnsToTheField() = runSessionTest {
+        connectToAgent()
+        session.stop()
+        runCurrent()
+        advanceTimeBy(DELIVERY_BACKOFF_MS + 1)
+        runCurrent()
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        assertEquals(0, commandPosts("send_text").size)
+        assertTrue(command().failed)
+        assertEquals("one", draft())
+    }
+
+    @Test
+    fun textToAThreadThatDoesNotTakeItReturnsToTheField() = runSessionTest {
+        connectToAgent()
+        api.emit(pcMessage("""{"type":"mode","mode":"pc"}"""))
+        session.sendText("t1", "one", 0)
+        runCurrent()
+        assertEquals(0, commandPosts("send_text").size)
+        assertEquals("one", draft())
+    }
+
+    @Test
+    fun restartRestoresTheTextAndTheSnapshotClosesIt() = runSessionTest {
+        outboxStore.save(pair.pair, StoredOutbox(listOf(PhoneCommand("p1", "t1", ThreadAction.Send, "one", state = CardState.Sent, attempted = true)), mapOf("t1" to "typed")))
+        connect()
+        assertEquals("typed", draft())
+        api.emit(agentSnapshot("done", outcomes = """{"request_id":"p1","kind":"send","thread":"t1","after_seq":0,"summary":"one","outcome":"failed"}"""))
+        runCurrent()
+        assertTrue(command().failed)
+        assertEquals("one\ntyped".lines().sorted(), draft().lines().sorted())
+        assertEquals(emptyList(), outboxStore.saved?.commands)
+        assertEquals(0, commandPosts("send_text").size)
+    }
+
+    @Test
+    fun textsOfAnotherPairAreErased() = runSessionTest {
+        outboxStore.save("p0", StoredOutbox(drafts = mapOf("t1" to "typed")))
+        connect()
+        assertEquals("", draft())
+        assertNull(outboxStore.saved)
+    }
+
+    @Test
+    fun endOfThePairErasesSavedTexts() = runSessionTest {
+        connectToAgent()
+        session.saveDraft("t1", "typed", 0)
+        runCurrent()
+        assertEquals(mapOf("t1" to "typed"), outboxStore.saved?.drafts)
+        api.emit(SseEvent(null, "server", "{\"type\":\"pair_deleted\",\"reason\":\"idle\",\"by\":\"pc\"}"))
+        runCurrent()
+        assertNull(outboxStore.saved)
+    }
+
+    @Test
+    fun stopIsSentWithShortLifetime() = runSessionTest {
+        connectToAgent()
+        session.interrupt("t1")
+        runCurrent()
+        assertEquals(30L, envelopeTtl(commandPosts("interrupt").single()))
+        assertTrue(command().waiting)
+    }
+
+    @Test
+    fun stopIsNotRepeatedAfterTheTurnEnds() = runSessionTest {
+        connectToAgent()
+        api.failMessagePosts = 100
+        session.interrupt("t1")
+        runCurrent()
+        api.emit(pcMessage("""{"type":"thread",$AGENT_THREAD"status":"done"}"""))
+        api.emit(pcMessage("""{"type":"thread",$AGENT_THREAD"status":"working"}"""))
+        advanceTimeBy(5 * DELIVERY_BACKOFF_MS)
+        runCurrent()
+        assertEquals(1, commandPosts("interrupt").size)
+    }
+
+    @Test
+    fun stopDoesNotOutliveTheConnection() = runSessionTest {
+        connectToAgent()
+        api.failMessagePosts = 1
+        session.interrupt("t1")
+        runCurrent()
+        api.closeStream()
+        advanceTimeBy(5 * DELIVERY_BACKOFF_MS)
+        runCurrent()
+        assertEquals(1, commandPosts("interrupt").size)
+        session.interrupt("t1")
+        runCurrent()
+        assertEquals(2, commandPosts("interrupt").size)
+    }
+
+    @Test
+    fun stopRefusedByAStaleStreamIsNotRepeatedOnTheNewOne() = runSessionTest {
+        connectToAgent()
+        api.failStatus = 409
+        api.failBody = "{\"error\":\"stale_stream\"}"
+        api.failMessagePosts = 1
+        session.interrupt("t1")
+        runCurrent()
+        api.closeStream()
+        advanceTimeBy(3 * DELIVERY_BACKOFF_MS)
+        runCurrent()
+        assertEquals(1, commandPosts("interrupt").size)
+        assertTrue(command().failed)
+    }
+
+    @Test
+    fun stopWithoutConnectionFailsAtOnce() = runSessionTest {
+        connectToAgent()
+        api.closeStream()
+        runCurrent()
+        session.interrupt("t1")
+        runCurrent()
+        assertTrue(command().failed)
+        advanceTimeBy(5 * DELIVERY_BACKOFF_MS)
+        runCurrent()
+        assertEquals(0, commandPosts("interrupt").size)
+    }
+
+    @Test
+    fun stopThatHangsGivesUpWithinItsLifetime() = runSessionTest {
+        connectToAgent()
+        api.hangPosts = setOf("/messages")
+        session.interrupt("t1")
+        runCurrent()
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(2, commandPosts("interrupt").size)
+        assertEquals(CardState.Missing, command().state)
+    }
+
     private companion object {
+        const val AGENT_THREAD = "\"thread\":\"t1\",\"title\":\"A\",\"folder\":\"Pult\",\"pc_dialog\":false,\"agent\":\"DeepSeek\",\"can\":[\"send\",\"interrupt\"],"
         const val STOP_SETTLE_MS = 5_000L
         const val POST_TIMEOUT_MS = 15_000L
         const val PING_INTERVAL_MS = 15_000L

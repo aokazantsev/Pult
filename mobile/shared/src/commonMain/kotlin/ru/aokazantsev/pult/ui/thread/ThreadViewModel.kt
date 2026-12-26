@@ -18,5 +18,11 @@ class ThreadViewModel(private val session: RelaySession) : ViewModel() {
 
     fun choose(key: String, answers: List<ChoiceAnswer>) = session.answerChoice(key, answers)
 
+    fun saveDraft(thread: String, text: String, seenRevision: Int) = session.saveDraft(thread, text, seenRevision)
+
+    fun sendToThread(thread: String, text: String, seenRevision: Int) = session.sendText(thread, text, seenRevision)
+
+    fun stop(thread: String) = session.interrupt(thread)
+
     fun sendText(key: String, text: String) = session.answerText(key, text)
 }

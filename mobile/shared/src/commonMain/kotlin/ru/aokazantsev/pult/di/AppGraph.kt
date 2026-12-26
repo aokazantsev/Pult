@@ -11,6 +11,7 @@ import ru.aokazantsev.pult.crypto.DeviceKeyStore
 import ru.aokazantsev.pult.crypto.PultCrypto
 import ru.aokazantsev.pult.pairing.PairStore
 import ru.aokazantsev.pult.pairing.PairingController
+import ru.aokazantsev.pult.session.OutboxStore
 import ru.aokazantsev.pult.ui.main.MainViewModel
 import ru.aokazantsev.pult.ui.pair.PairViewModel
 import ru.aokazantsev.pult.ui.settings.SettingsViewModel
@@ -37,6 +38,7 @@ interface AppGraph {
             @Provides deviceKeyStore: DeviceKeyStore,
             @Provides crypto: PultCrypto,
             @Provides clock: ElapsedClock,
+            @Provides outboxStore: OutboxStore,
             @Provides authenticator: DeviceAuthenticator,
         ): AppGraph
     }

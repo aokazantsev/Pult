@@ -17,7 +17,8 @@
 - **server** — реле между ПК и телефоном. Видит только зашифрованные сообщения, разворачивается кем угодно одной
   командой.
 - **mobile** — приложение на Kotlin Multiplatform и Compose Multiplatform, Android. События идут потоком SSE, пока
-  приложение открыто; уведомлений нет.
+  приложение открыто; уведомлений нет. У агента с плагином в треде есть поле ввода и «Остановить»; у Claude Code текст
+  отправляется карточкой в конце хода.
 - **protocol** — спецификация сообщений и эталонные векторы криптографии.
 
 ПК и телефон связываются по QR: ПК показывает QR с одноразовым секретом, которого сервер не видит, телефон
@@ -28,7 +29,7 @@
 
 - **desktop** (Windows, .NET Framework 4.8, штатный `csc.exe`, без SDK): из папки `desktop` — `build.cmd nostart`
   собирает `Pult.exe`; без `nostart` собранная программа ещё и запускается. Журнал и настройки — в
-  `%LOCALAPPDATA%\Pult` (`log.txt`, `settings.txt`, порт приёма хуков — `hook_port`, по умолчанию 47652).
+  `%USERPROFILE%\.pult` (`log.txt`, `settings.txt`, порт приёма хуков — `hook_port`, по умолчанию 47652).
 - **mobile** (Android, JDK 17 и Android SDK, путь к SDK — `sdk.dir` в `mobile\local.properties`, слеши прямые): из папки
   `mobile` — `./gradlew assembleStandardDebug`, APK — `app/build/outputs/apk/standard/debug/app-standard-debug.apk`; пакет
   отладочной сборки — `ru.aokazantsev.pult.debug`. Отладочная сборка работает и на телефоне без блокировки экрана: вход

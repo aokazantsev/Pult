@@ -4,6 +4,7 @@ enum class Outcome(val wire: String) {
     Answered("answered"),
     Expired("expired"),
     ResolvedOnPc("resolved_on_pc"),
+    Failed("failed"),
     Unknown("unknown");
 
     companion object {

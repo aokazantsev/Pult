@@ -11,6 +11,7 @@ import ru.aokazantsev.pult.access.DebugLockOptionalAuthenticator
 import ru.aokazantsev.pult.crypto.AndroidDeviceKeyStore
 import ru.aokazantsev.pult.crypto.JcaCrypto
 import ru.aokazantsev.pult.pairing.SharedPreferencesPairStore
+import ru.aokazantsev.pult.session.SharedPreferencesOutboxStore
 
 fun createAndroidAppGraph(context: Context, appInfo: AppInfo): AppGraph =
     createGraphFactory<AppGraph.Factory>().create(
@@ -27,6 +28,7 @@ fun createAndroidAppGraph(context: Context, appInfo: AppInfo): AppGraph =
         deviceKeyStore = AndroidDeviceKeyStore(),
         crypto = JcaCrypto(),
         clock = AndroidElapsedClock(),
+        outboxStore = SharedPreferencesOutboxStore(context),
         authenticator = AndroidDeviceAuthenticator(context).let { device ->
             if (appInfo.isDebug) DebugLockOptionalAuthenticator(device) else device
         },

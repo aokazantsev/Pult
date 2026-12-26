@@ -19,10 +19,13 @@ import ru.aokazantsev.pult.vectors.Vectors.str
 class MessageVectorsTest {
 
     private val vectors = Vectors.load("messages")
+    private val agents = vectors.getValue("agents").jsonObject
+    private val valid = vectors.list("valid") + agents.list("valid")
+    private val reject = vectors.list("reject") + agents.list("reject")
 
     @Test
     fun everyValidMessageForThePhoneIsAccepted() {
-        val cases = vectors.list("valid").filter { it.str("to") == "phone" }
+        val cases = valid.filter { it.str("to") == "phone" }
         assertTrue(cases.isNotEmpty())
         cases.forEach { case ->
             val result = MessageParser.parseFromPc(case.jsonObject.getValue("message").jsonObject)
@@ -39,7 +42,7 @@ class MessageVectorsTest {
 
     @Test
     fun everyRejectCaseForThePhoneIsRejected() {
-        vectors.list("reject").filter { it.str("to") == "phone" }.forEach { case ->
+        reject.filter { it.str("to") == "phone" }.forEach { case ->
             val obj = case.jsonObject
             val message = obj["text"]?.let { StrictJson.parseObjectOrNull((it as JsonPrimitive).content) }
                 ?: obj["message"]?.jsonObject
@@ -57,6 +60,28 @@ class MessageVectorsTest {
         val thread = assertIs<PcMessage.ThreadUpdate>(message).info
         assertEquals("t2", thread.thread)
         assertTrue(thread.parent != null)
+    }
+
+    @Test
+    fun agentAndActionsOfTheThreadAreKept() {
+        val both = assertIs<PcMessage.ThreadUpdate>(validMessage("thread with agent and can")).info
+        assertEquals("DeepSeek", both.agent)
+        assertEquals(setOf(ThreadAction.Send, ThreadAction.Interrupt), both.can)
+        val future = assertIs<PcMessage.ThreadUpdate>(validMessage("thread can unknown value is skipped")).info
+        assertEquals(setOf(ThreadAction.Send), future.can)
+    }
+
+    @Test
+    fun threadOfAnOldPcHasNoAgentAndNoActions() {
+        val old = assertIs<PcMessage.ThreadUpdate>(validMessage("thread child")).info
+        assertEquals(null, old.agent)
+        assertEquals(emptySet(), old.can)
+    }
+
+    @Test
+    fun failedOutcomeDiffersFromUnknown() {
+        val failed = assertIs<PcMessage.Resolved>(validMessage("resolved failed"))
+        assertEquals(ru.aokazantsev.pult.protocol.Outcome.Failed, failed.outcome)
     }
 
     @Test
@@ -81,7 +106,7 @@ class MessageVectorsTest {
 
     @Test
     fun phoneMessagesAreBuiltEqualToTheVectors() {
-        vectors.list("valid").filter { it.str("to") == "pc" }.forEach { case ->
+        valid.filter { it.str("to") == "pc" }.forEach { case ->
             val expected = case.jsonObject.getValue("message").jsonObject
             val built = when (JsonFields.string(expected, "type")) {
                 "permission_response" -> OutboundMessages.permissionResponse(
@@ -96,6 +121,15 @@ class MessageVectorsTest {
                 "text_response" -> OutboundMessages.textResponse(
                     requestId = JsonFields.string(expected, "request_id")!!,
                     text = JsonFields.string(expected, "text")!!,
+                )
+                "send_text" -> OutboundMessages.sendText(
+                    requestId = JsonFields.string(expected, "request_id")!!,
+                    thread = JsonFields.string(expected, "thread")!!,
+                    text = JsonFields.string(expected, "text")!!,
+                )
+                "interrupt" -> OutboundMessages.interrupt(
+                    requestId = JsonFields.string(expected, "request_id")!!,
+                    thread = JsonFields.string(expected, "thread")!!,
                 )
                 "hello" -> OutboundMessages.hello(
                     expected.getValue("feeds").jsonArray.map {
@@ -118,7 +152,7 @@ class MessageVectorsTest {
     }
 
     private fun validMessage(name: String): PcMessage {
-        val case = vectors.list("valid").first { it.str("name") == name }
+        val case = valid.first { it.str("name") == name }
         val obj: JsonObject = case.jsonObject.getValue("message").jsonObject
         return assertIs<ParseResult.Accepted>(MessageParser.parseFromPc(obj), name).message
     }

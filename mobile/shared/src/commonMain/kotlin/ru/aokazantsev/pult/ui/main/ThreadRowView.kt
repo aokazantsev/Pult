@@ -18,6 +18,9 @@ fun ThreadRowView(row: ThreadRow, onClick: () -> Unit) {
     val info = row.info
     Column(modifier = Modifier.fillMaxWidth().padding(start = INDENT.dp * row.depth)) {
         PultCard(modifier = Modifier.clickable(onClick = onClick)) {
+            info.agent?.let { agent ->
+                UntrustedLine(text = agent, style = PultTheme.typography.labelMedium, color = PultTheme.colors.secondary)
+            }
             info.forkOf?.let { fork ->
                 UntrustedLine(
                     text = "форк «${fork.title}»",

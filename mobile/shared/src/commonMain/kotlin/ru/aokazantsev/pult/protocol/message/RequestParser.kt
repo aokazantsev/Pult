@@ -11,15 +11,7 @@ internal object RequestParser {
         val title = fields.text("title", TITLE_LIMIT)
         val afterSeq = fields.integer("after_seq")
         return when (fields.text("type", ENUM_LIMIT)) {
-            "permission_request" -> Request.Permission(
-                requestId = requestId,
-                thread = thread,
-                title = title,
-                afterSeq = afterSeq,
-                tool = fields.text("tool", ENUM_LIMIT),
-                summary = fields.text("summary", SUMMARY_LIMIT),
-                input = fields.raw("input")?.let(ToolArgsParser::parse).orEmpty(),
-            )
+            "permission_request" -> parsePermission(fields, requestId, thread, title, afterSeq)
             "choice_request" -> Request.Choice(
                 requestId = requestId,
                 thread = thread,
@@ -37,6 +29,19 @@ internal object RequestParser {
             )
             else -> FieldReader.reject("not a request")
         }
+    }
+
+    private fun parsePermission(fields: FieldReader, requestId: String, thread: String, title: String, afterSeq: Long): Request.Permission {
+        fields.booleanOrNull("reason_allowed")
+        return Request.Permission(
+            requestId = requestId,
+            thread = thread,
+            title = title,
+            afterSeq = afterSeq,
+            tool = fields.text("tool", ENUM_LIMIT),
+            summary = fields.text("summary", SUMMARY_LIMIT),
+            input = fields.raw("input")?.let(ToolArgsParser::parse).orEmpty(),
+        )
     }
 
     private fun parseQuestions(fields: FieldReader): List<ChoiceQuestion> {

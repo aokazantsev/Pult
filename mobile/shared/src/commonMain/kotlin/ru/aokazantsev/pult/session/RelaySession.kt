@@ -42,12 +42,14 @@ import ru.aokazantsev.pult.protocol.EnvelopeCodec
 import ru.aokazantsev.pult.protocol.JsonFields
 import ru.aokazantsev.pult.protocol.OpenResult
 import ru.aokazantsev.pult.protocol.OutboundMessages
+import ru.aokazantsev.pult.protocol.Outcome
 import ru.aokazantsev.pult.protocol.SseEvent
 import ru.aokazantsev.pult.protocol.StrictJson
 import ru.aokazantsev.pult.protocol.message.ChoiceAnswer
 import ru.aokazantsev.pult.protocol.message.MessageParser
 import ru.aokazantsev.pult.protocol.message.ParseResult
 import ru.aokazantsev.pult.protocol.message.PcMessage
+import ru.aokazantsev.pult.protocol.message.ThreadAction
 import ru.aokazantsev.pult.protocol.Wire
 import ru.aokazantsev.pult.relay.RelayApi
 import ru.aokazantsev.pult.relay.RelayException
@@ -63,6 +65,7 @@ class RelaySession(
     private val keyStore: DeviceKeyStore,
     private val crypto: PultCrypto,
     private val clock: ElapsedClock,
+    private val outboxStore: OutboxStore,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
@@ -78,7 +81,9 @@ class RelaySession(
     private val codec = EnvelopeCodec(crypto)
     private var connectionJob: Job? = null
     private var infoJob: Job? = null
+    private val textOrder = Mutex()
     private var activePairId: String? = null
+    private var savedOutbox: StoredOutbox? = null
     private var link: ActiveLink? = null
     private var endedReason: String? = null
     private val streamContext = MutableStateFlow<StreamContext?>(null)
@@ -154,6 +159,73 @@ class RelaySession(
     fun answerText(key: String, text: String) =
         answer(key, text = text) { OutboundMessages.textResponse(it, text) }
 
+    fun saveDraft(thread: String, text: String, seenRevision: Int) {
+        scope.launch {
+            model.outbox.edit(thread, text, seenRevision)
+            publish()
+        }
+    }
+
+    fun sendText(thread: String, text: String, seenRevision: Int) {
+        scope.launch {
+            model.outbox.edit(thread, "", seenRevision)
+            val command = model.command(newRequestId(), thread, ThreadAction.Send, text)
+            if (command == null) model.outbox.giveBack(thread, text)
+            publish()
+            if (command == null) return@launch
+            val inner = OutboundMessages.sendText(command.requestId, thread, text)
+            val active = link
+            tracked { textOrder.withLock { sendCommand(active, command, RESPONSE_TTL_SECONDS, inner) { true } } }
+        }
+    }
+
+    fun interrupt(thread: String) {
+        scope.launch {
+            val command = model.command(newRequestId(), thread, ThreadAction.Interrupt) ?: return@launch
+            publish()
+            val inner = OutboundMessages.interrupt(command.requestId, thread)
+            val stream = streamContext.value?.id
+            val active = link.takeIf { stream != null }
+            tracked {
+                sendCommand(active, command, INTERRUPT_TTL_SECONDS, inner) { streamContext.value?.id == stream }
+            }
+        }
+    }
+
+    private suspend fun sendCommand(
+        active: ActiveLink?,
+        command: PhoneCommand,
+        ttl: Int,
+        inner: JsonObject,
+        isCurrent: () -> Boolean,
+    ) {
+        val id = command.requestId
+        val trace = DeliveryTrace()
+        val sent = active != null && try {
+            withTimeout(ttl * MILLIS_IN_SECOND) {
+                deliver(active, id = id, ttl = ttl, inner = inner, isWanted = { isCurrent() && model.outbox.isPending(id) }) { event ->
+                    trace.record(event)
+                    if (event == DeliveryEvent.Started) {
+                        model.outbox.markAttempted(id)
+                        saveOutbox()
+                    }
+                }
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            false
+        }
+        when {
+            sent -> model.outbox.markSent(id)
+            trace.mayHaveArrived -> model.outbox.markLost(id)
+            else -> model.closeCommand(id, Outcome.Failed)
+        }
+        publish()
+    }
+
     private fun answer(key: String, text: String?, build: (requestId: String) -> JsonObject) {
         scope.launch {
             val card = model.cards[key] ?: return@launch
@@ -190,12 +262,30 @@ class RelaySession(
 
     private fun resetFor(pairId: String?) {
         if (pairId != activePairId) {
+            savedOutbox = null
             clearSessionData()
             activePairId = pairId
+            restoreOutbox(pairId)
             link = null
             streamContext.value = null
             mutableState.update { it.copy(dropped = 0, notice = null) }
         }
+    }
+
+    private fun restoreOutbox(pairId: String?) {
+        val stored = pairId?.let(outboxStore::load)
+        if (stored == null) outboxStore.clear() else model.outbox.restore(stored)
+        savedOutbox = stored ?: StoredOutbox()
+        publish()
+    }
+
+    private fun saveOutbox() {
+        val pair = activePairId ?: return
+        val saved = savedOutbox ?: return
+        val current = model.outbox.stored()
+        if (current == saved) return
+        outboxStore.save(pair, current)
+        savedOutbox = current
     }
 
     private suspend fun connectLoop(pairId: String) {
@@ -458,13 +548,20 @@ class RelaySession(
         postSealed(sealed(active, id, ttl, inner))
     }
 
-    private suspend fun deliver(active: ActiveLink, id: String, ttl: Int, inner: JsonObject) {
+    private suspend fun deliver(
+        active: ActiveLink,
+        id: String,
+        ttl: Int,
+        inner: JsonObject,
+        isWanted: () -> Boolean = { true },
+        onEvent: (DeliveryEvent) -> Unit = {},
+    ): Boolean {
         val body = sealed(active, id, ttl, inner)
         var attempt = 0
-        while (true) {
+        while (isWanted()) {
             try {
-                postSealed(body)
-                return
+                postSealed(body, isWanted, onEvent)
+                return true
             } catch (timeout: TimeoutCancellationException) {
                 if (!isSamePair(active) || ++attempt >= DELIVERY_ATTEMPTS) throw timeout
             } catch (cancelled: CancellationException) {
@@ -474,6 +571,7 @@ class RelaySession(
                 delay(DELIVERY_BACKOFF_MS)
             }
         }
+        return false
     }
 
     private fun isTransient(failure: Exception): Boolean =
@@ -489,17 +587,18 @@ class RelaySession(
         inner = inner,
     ).encodeToByteArray()
 
-    private suspend fun postSealed(body: ByteArray) {
+    private suspend fun postSealed(body: ByteArray, isWanted: () -> Boolean = { true }, onEvent: (DeliveryEvent) -> Unit = {}) {
         var attempt = 0
         while (true) {
             val staleId = streamContext.value?.id
             try {
-                postSigned("messages", body).requireSuccess()
+                postSigned("messages", body) { onEvent(DeliveryEvent.Started) }.requireSuccess()
                 return
             } catch (failure: RelayException) {
+                if (failure.status < SERVER_ERRORS) onEvent(DeliveryEvent.Refused)
                 if (failure.code == "stale_stream" && attempt++ < STALE_RETRIES) {
                     withTimeout(STREAM_WAIT_MS) { streamContext.first { it != null && it.id != staleId } }
-                    continue
+                    if (isWanted()) continue
                 }
                 if (failure.code == "unsupported_version") {
                     mutableState.update {
@@ -511,7 +610,7 @@ class RelaySession(
         }
     }
 
-    private suspend fun postSigned(op: String, body: ByteArray): RelayResponse {
+    private suspend fun postSigned(op: String, body: ByteArray, onStart: () -> Unit = {}): RelayResponse {
         val active = link ?: error("нет сопряжения")
         val context = withTimeout(STREAM_WAIT_MS) { streamContext.filterNotNull().first() }
         val counter = context.nextCounter()
@@ -521,6 +620,7 @@ class RelaySession(
                 Wire.postString(op, active.pair.pair, Wire.FROM_PHONE, context.id, counter, bodyHash).encodeToByteArray(),
             ),
         )
+        onStart()
         return withTimeout(POST_TIMEOUT_MS) {
             api.post(
                 url = "${active.pair.server}/v2/pairs/${active.pair.pair}/$op",
@@ -597,6 +697,7 @@ class RelaySession(
     }
 
     private fun publish() {
+        saveOutbox()
         mutableState.update { it.copy(content = model.content()) }
     }
 
@@ -604,6 +705,8 @@ class RelaySession(
         val digest = crypto.sha256("$key\n$inner".encodeToByteArray())
         return "r-${Base64Url.encode(digest.copyOf(ID_DIGEST_BYTES))}"
     }
+
+    private fun newRequestId(): String = Base64Url.encode(crypto.randomBytes(REQUEST_ID_BYTES))
 
     private fun newId(prefix: String): String = "$prefix-${Base64Url.encode(crypto.randomBytes(ID_RANDOM_BYTES))}"
 
@@ -617,6 +720,10 @@ class RelaySession(
         const val STREAM_WAIT_MS = 20_000L
         const val WATCHDOG_STEP_MS = 1_000L
         const val RESPONSE_TTL_SECONDS = 600
+        const val INTERRUPT_TTL_SECONDS = 30
+        const val MILLIS_IN_SECOND = 1_000L
+        const val SERVER_ERRORS = 500
+        const val REQUEST_ID_BYTES = 16
         const val HELLO_TTL_SECONDS = 120
         const val STALE_RETRIES = 3
         const val SNAPSHOT_WAIT_MS = 10_000L

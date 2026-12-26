@@ -40,6 +40,23 @@ object OutboundMessages {
         ),
     )
 
+    fun sendText(requestId: String, thread: String, text: String): JsonObject = JsonObject(
+        mapOf(
+            "type" to JsonPrimitive("send_text"),
+            "request_id" to JsonPrimitive(requestId),
+            "thread" to JsonPrimitive(thread),
+            "text" to JsonPrimitive(text),
+        ),
+    )
+
+    fun interrupt(requestId: String, thread: String): JsonObject = JsonObject(
+        mapOf(
+            "type" to JsonPrimitive("interrupt"),
+            "request_id" to JsonPrimitive(requestId),
+            "thread" to JsonPrimitive(thread),
+        ),
+    )
+
     fun hello(feeds: List<FeedPosition>): JsonObject = JsonObject(
         mapOf(
             "type" to JsonPrimitive("hello"),

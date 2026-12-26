@@ -87,6 +87,20 @@ object PultIcons {
         )
     }
 
+    val Send: ImageVector by lazy {
+        materialSymbol(
+            name = "Send",
+            pathData = "M120-160v-640l760 320-760 320Zm80-120 474-200-474-200v140l240 60-240 60v140Zm0 0v-400 400Z",
+        )
+    }
+
+    val Stop: ImageVector by lazy {
+        materialSymbol(
+            name = "Stop",
+            pathData = "M240-240v-480h480v480H240Z",
+        )
+    }
+
     val Add: ImageVector by lazy {
         materialSymbol(
             name = "Add",

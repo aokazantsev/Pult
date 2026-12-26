@@ -4,6 +4,7 @@ import ru.aokazantsev.pult.protocol.message.FeedEntry
 import ru.aokazantsev.pult.protocol.message.PcMessage
 import ru.aokazantsev.pult.protocol.message.PultMode
 import ru.aokazantsev.pult.protocol.message.Request
+import ru.aokazantsev.pult.protocol.message.ThreadAction
 import ru.aokazantsev.pult.protocol.message.ThreadInfo
 import ru.aokazantsev.pult.protocol.message.ThreadStatus
 
@@ -23,6 +24,12 @@ object SessionFixtures {
         parent = parent,
         lastSeq = lastSeq,
     )
+
+    fun agentThread(id: String, status: ThreadStatus = ThreadStatus.Working, lastSeq: Long? = null) =
+        thread(id, lastSeq = lastSeq, status = status).copy(agent = "DeepSeek", can = ThreadAction.entries.toSet())
+
+    fun user(seq: Long, text: String, requestId: String? = null) =
+        FeedEntry.User(seq = seq, at = null, truncated = false, text = text, viaPhone = requestId != null, requestId = requestId)
 
     fun permission(id: String, thread: String = "t1", afterSeq: Long = 0) = Request.Permission(
         requestId = id,

@@ -32,4 +32,8 @@ sealed interface TimelineItem {
     data class Card(val card: RequestCard) : TimelineItem {
         override val key: String = "card${card.requestId}"
     }
+
+    data class Outgoing(val command: PhoneCommand) : TimelineItem {
+        override val key: String = "out${command.requestId}"
+    }
 }

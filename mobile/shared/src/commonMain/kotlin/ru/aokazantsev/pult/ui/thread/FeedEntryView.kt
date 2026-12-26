@@ -10,14 +10,14 @@ import ru.aokazantsev.pult.ui.render.UntrustedMono
 import ru.aokazantsev.pult.ui.render.UntrustedPlain
 
 @Composable
-fun FeedEntryView(entry: FeedEntry) {
+fun FeedEntryView(entry: FeedEntry, agent: String?) {
     when (entry) {
         is FeedEntry.User -> PultCard {
             SmallLabel(if (entry.viaPhone) "Вы, с телефона" else "Вы")
             UntrustedPlain(entry.text)
         }
         is FeedEntry.Assistant -> PultCard {
-            SmallLabel("Агент")
+            SmallLabel(agent ?: "Агент")
             UntrustedMarkdown(entry.text)
         }
         is FeedEntry.Peer -> PultCard {

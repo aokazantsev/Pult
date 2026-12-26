@@ -4,7 +4,7 @@ import ru.aokazantsev.pult.protocol.message.FeedEntry
 
 object TimelineBuilder {
 
-    fun build(slice: FeedSlice, cards: List<RequestCard>): List<TimelineItem> {
+    fun build(slice: FeedSlice, cards: List<RequestCard>, commands: List<PhoneCommand> = emptyList()): List<TimelineItem> {
         val entries = slice.entries
         val calls = entries.filterIsInstance<FeedEntry.ToolCall>().associateBy { it.call }
         val results = entries.filterIsInstance<FeedEntry.ToolResult>().filter { it.call in calls }.associateBy { it.call }
@@ -30,6 +30,7 @@ object TimelineBuilder {
         previous?.let { last -> takeCards(pending, items) { it <= last.seq } }
         if (FeedMarker.End in slice.markers) items.add(TimelineItem.LateMissing)
         pending.forEach { items.add(TimelineItem.Card(it)) }
+        commands.filter { it.visible }.forEach { items.add(TimelineItem.Outgoing(it)) }
         return items
     }
 
