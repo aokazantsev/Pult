@@ -28,7 +28,7 @@ afterEach(async () => {
   await pult.finish()
 })
 
-const start = () => new DshAgent(dsh, (text) => log.push(text), pult.data, FAST).start()
+const start = () => new DshAgent(dsh, (text) => log.push(text), [pult.data], FAST).start()
 
 const connected = async () => {
   start()

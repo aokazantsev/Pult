@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
-import { rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { setTimeout as pause } from "node:timers/promises"
-import { Channel, LIMITS } from "../channel.mjs"
+import { Channel, dataFolders, LIMITS } from "../channel.mjs"
 import { encode, isHandshake, keyOf, macOf, parse, problemOf } from "../protocol.mjs"
 import { Refusal } from "../refusal.mjs"
 import { FakePult, until } from "./fakePult.mjs"
@@ -37,7 +37,7 @@ afterEach(async () => {
 })
 
 const open = (limits = FAST) => {
-  channel = new Channel(agent, (text) => log.push(text), pult.data, limits)
+  channel = new Channel(agent, (text) => log.push(text), [join(pult.data, "none"), pult.data], limits)
   channel.open()
 }
 
@@ -228,6 +228,37 @@ test("no secret: nothing is sent, the secret is read again", async () => {
   await pult.synced()
 })
 
+test("another Pult holds the port: the secret of the next folder is tried", async () => {
+  const stale = join(pult.data, "stale")
+  mkdirSync(stale)
+  writeFileSync(join(stale, "settings.txt"), `hook_port=${pult.port}`)
+  writeFileSync(join(stale, "hook-secret.txt"), "f".repeat(32))
+  channel = new Channel(agent, (text) => log.push(text), [stale, pult.data], FAST)
+  channel.open()
+  await pult.synced(2)
+  assert.deepEqual(log, ["the port is not held by Pult"])
+})
+
+test("a stale folder does not repeat the line in the log while Pult is off", async () => {
+  const stale = join(pult.data, "stale")
+  mkdirSync(stale)
+  writeFileSync(join(stale, "settings.txt"), "hook_port=1")
+  writeFileSync(join(pult.data, "hook-secret.txt"), "f".repeat(32))
+  channel = new Channel(agent, (text) => log.push(text), [stale, pult.data], { ...FAST, retryMs: [5] })
+  channel.open()
+  await until(() => pult.connections.length >= 3, "three attempts")
+  assert.deepEqual(log, ["the port is not held by Pult"])
+})
+
+test("nobody listens on the port of the first folder: the next folder is tried", async () => {
+  const stale = join(pult.data, "stale")
+  mkdirSync(stale)
+  writeFileSync(join(stale, "settings.txt"), "hook_port=1")
+  channel = new Channel(agent, (text) => log.push(text), [stale, pult.data], FAST)
+  channel.open()
+  await pult.synced()
+})
+
 test("the port is read again and Pult is found after a restart", async () => {
   open()
   await pult.synced()
@@ -328,4 +359,9 @@ test("closed channel does not come back", async () => {
   channel.close()
   await pause(60)
   assert.equal(pult.connections.length, 1)
+})
+
+test("settings are looked for next to the plugin first, then in the data of the user", () => {
+  process.env.LOCALAPPDATA = "D:\\user"
+  assert.deepEqual(dataFolders("file:///D:/real%20data/Pult/plugins/dsh/0123456789ab/channel.mjs"), ["D:\\real data\\Pult\\", "D:\\user\\Pult"])
 })

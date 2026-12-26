@@ -199,6 +199,30 @@ namespace Pult.Tests
             }
         }
 
+        public static void RealAddress()
+        {
+            InHome((path, files, setup) =>
+            {
+                Expect(RealPath.Of(files.EntryPath) == files.EntryPath, "a missing file keeps its path");
+                files.Write();
+                Expect(new Uri(RealPath.Of(files.EntryPath)).AbsoluteUri == new Uri(files.EntryPath).AbsoluteUri, "an ordinary file: " + RealPath.Of(files.EntryPath));
+                string plugins = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(path)), "plugins");
+                string link = plugins + "-link";
+                var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + plugins + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true });
+                made.WaitForExit();
+                try
+                {
+                    var linked = new DshSetup(Path.GetDirectoryName(path), new PluginFiles(link, "dsh", "dsh.mjs"));
+                    Expect(linked.Connect().State == AgentSetupState.Connected && linked.Change == setup.Change, "the block names the real file: " + linked.Change);
+                }
+                finally
+                {
+                    Directory.Delete(link);
+                }
+            });
+            Expect(RealPath.Plain(@"\\?\D:\a") == @"D:\a" && RealPath.Plain(@"\\?\UNC\server\share\a") == null, "a network address is not used");
+        }
+
         public static void HomeFolder()
         {
             string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

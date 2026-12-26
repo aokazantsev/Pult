@@ -261,6 +261,7 @@ namespace Pult.Tests
             Run("agent setup: refusals", AgentSetupTests.Refusals);
             Run("agent setup: edited block", AgentSetupTests.EditedBlock);
             Run("agent setup: rewritten by DSH", AgentSetupTests.RewrittenByDsh);
+            Run("agent setup: real address", AgentSetupTests.RealAddress);
             Run("agent setup: home folder", AgentSetupTests.HomeFolder);
             Run("agent setup: update", AgentSetupTests.Update);
             Run("agent setup: busy file", AgentSetupTests.BusyFile);

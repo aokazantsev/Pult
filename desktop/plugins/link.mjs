@@ -19,6 +19,7 @@ export class Link {
   #ended = false
   ready = false
   refused = false
+  accepted = false
   problem = null
 
   constructor(agent, limits, log, port, secret, ended) {
@@ -132,6 +133,7 @@ export class Link {
       agent: id, name, agent_version: version, plugin_version: pluginVersion, can, folder,
     })
     this.ready = true
+    this.accepted = true
     this.#agent.snapshot()
     this.#write({ type: "synced" })
   }
