@@ -25,7 +25,7 @@
 |---|---|---|
 | А1 | `cmd //c 'desktop\tests\run.cmd'` и `cmd //c 'desktop\tests\run.cmd x86'` (нужен Node.js 24) | тесты плагинов на Node и тесты C# без упавших |
 | А2 | `python -m unittest discover -s tests -t .` из `server` | без упавших |
-| А3 | `python vectors/agent.py`, `python vectors/messages.py` из `protocol` | код 0 |
+| А3 | `python vectors/agent.py`, `python vectors/messages.py`, `python vectors/tasks.py` из `protocol` | код 0 |
 | А4 | `./gradlew testAndroidHostTest testStandardDebugUnitTest` из `mobile` | `BUILD SUCCESSFUL` |
 | А5 | `python experiments/agents/dsh.py`, затем `node experiments/agents/dsh_plugin.mjs <python>` | все проверки `ok` |
 | А6 | `node experiments/agents/opencode_plugin.mjs <python>` | все проверки `ok` |
