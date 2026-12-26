@@ -31,7 +31,7 @@ dsh.sessionController.prompt = async (request) => {
 }
 dsh.sessionController.cancel = () => say({ cancel: true })
 
-new DshAgent(dsh, (text) => say({ log: text }), [process.argv[2]], { ...LIMITS, retryMs: [20, 50, 100] }).start()
+new DshAgent(dsh, (text) => say({ log: text }), process.argv[2], { ...LIMITS, retryMs: [20, 50, 100] }).start()
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { step, value } = JSON.parse(line)
   steps[step](value)

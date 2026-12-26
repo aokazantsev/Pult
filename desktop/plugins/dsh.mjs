@@ -157,7 +157,7 @@ export class DshAgent {
   #named = new Map()
   #asks = new Map()
 
-  constructor(ctx, log, folders, limits) {
+  constructor(ctx, log, folder, limits) {
     this.#ctx = ctx
     this.#log = log
     this.version = versionOf(ctx.get("profileContext"))
@@ -170,7 +170,7 @@ export class DshAgent {
       ...(has("page") && has("list") && { history: (command, link) => this.#history(command, link) }),
       ...(has("list") && { folders: () => this.#folders() }),
     }
-    this.#channel = new Channel(this, log, folders, limits)
+    this.#channel = new Channel(this, log, folder, limits)
   }
 
   start() {

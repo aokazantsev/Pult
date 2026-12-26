@@ -10,7 +10,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, "lab", "dsh")
 const HOME = join(ROOT, "dsh-home")
 const PLUGINS = join(HERE, "..", "..", "desktop", "plugins")
-const LOCAL = join(ROOT, "local")
+const DATA = join(ROOT, "home", ".pult")
 const APP = join(process.env.LOCALAPPDATA, "Programs", "DeepSeek Harness")
 const CLI = join(APP, "resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js")
 const PYTHON = process.argv[2] ?? "python"
@@ -51,8 +51,8 @@ const lab = async (call, ...args) => {
 const pult = await new FakePult().start()
 let seen = 0
 const connect = () => {
-  mkdirSync(join(LOCAL, "Pult"), { recursive: true })
-  for (const file of ["settings.txt", "hook-secret.txt"]) copyFileSync(join(pult.data, file), join(LOCAL, "Pult", file))
+  mkdirSync(DATA, { recursive: true })
+  for (const file of ["settings.txt", "hook-secret.txt"]) copyFileSync(join(pult.data, file), join(DATA, file))
 }
 
 const fresh = () => pult.messages.slice(seen)
@@ -110,7 +110,7 @@ try {
   connect()
   patch(install("000000000001"))
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !AGENT_VARIABLES.test(key)))
-  Object.assign(env, { HOME: join(ROOT, "home"), USERPROFILE: join(ROOT, "home"), LOCALAPPDATA: LOCAL, PULT_LAB: ROOT, DSH_HOME: HOME, DSH_TELEMETRY_DISABLED: "1", PULT_LAB_KEY: "lab", ELECTRON_RUN_AS_NODE: "1" })
+  Object.assign(env, { HOME: join(ROOT, "home"), USERPROFILE: join(ROOT, "home"), PULT_LAB: ROOT, DSH_HOME: HOME, DSH_TELEMETRY_DISABLED: "1", PULT_LAB_KEY: "lab", ELECTRON_RUN_AS_NODE: "1" })
   start(PYTHON, [join(HERE, "fake_model.py"), "47712", join(ROOT, "model.log")], env)
   start(join(APP, "DeepSeek Harness.exe"), ["--expose-internals", CLI, "web", "--no-open", "--port", "47713"], env)
   for (let attempt = 0; attempt < 600 && !pult.messages.some((message) => message.type === "synced"); attempt++) await pause(50)

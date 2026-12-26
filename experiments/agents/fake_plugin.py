@@ -191,7 +191,7 @@ def main():
     parser = argparse.ArgumentParser(description=HELP)
     parser.add_argument("folder", help="папка треда: одна из отмеченных при сопряжении")
     parser.add_argument("--port", type=int, default=47652)
-    parser.add_argument("--secret", default=os.path.expandvars(r"%LOCALAPPDATA%\Pult\hook-secret.txt"))
+    parser.add_argument("--secret", default=os.path.expanduser(r"~\.pult\hook-secret.txt"))
     parser.add_argument("--pause", type=float, default=5, help="сколько секунд идёт ход на присланный текст")
     parser.add_argument("--seconds", type=float, default=1500)
     options = parser.parse_args()

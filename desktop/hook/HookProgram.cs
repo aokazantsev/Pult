@@ -16,6 +16,11 @@ namespace PultHook
         private const int ConnectTimeoutMs = 2000;
         private static readonly string[] ForwardedEnvironment = { "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP", "CLAUDE_CODE_HOST_SESSION_ID" };
 
+        private static string DataDirectory
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".pult"); }
+        }
+
         private static int Main(string[] args)
         {
             try
@@ -48,7 +53,7 @@ namespace PultHook
                 return;
             }
             if (hookEvent == null) return;
-            string dataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pult");
+            string dataDirectory = DataDirectory;
             string secretPath = Path.Combine(dataDirectory, "hook-secret.txt");
             if (!File.Exists(secretPath)) return;
             string secret = File.ReadAllText(secretPath, Encoding.ASCII).Trim();
@@ -160,7 +165,7 @@ namespace PultHook
         {
             try
             {
-                string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pult");
+                string directory = DataDirectory;
                 if (!Directory.Exists(directory)) return;
                 File.AppendAllText(Path.Combine(directory, "hook-log.txt"),
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text + Environment.NewLine, new UTF8Encoding(false));

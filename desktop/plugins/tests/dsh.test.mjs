@@ -28,7 +28,7 @@ afterEach(async () => {
   await pult.finish()
 })
 
-const start = () => new DshAgent(dsh, (text) => log.push(text), [pult.data], FAST).start()
+const start = () => new DshAgent(dsh, (text) => log.push(text), pult.data, FAST).start()
 
 const connected = async () => {
   start()
@@ -491,8 +491,8 @@ test("only the desktop profile", async () => {
 })
 
 test("apply starts the plugin and never throws", async () => {
-  const saved = process.env.LOCALAPPDATA
-  process.env.LOCALAPPDATA = pult.data
+  const saved = process.env.USERPROFILE
+  process.env.USERPROFILE = pult.data
   try {
     apply(dsh)
     assert.deepEqual([...dsh.listeners.keys()].sort(), ["approval/request", "session/disposed", "session/event", "user-questions/request"])
@@ -500,7 +500,7 @@ test("apply starts the plugin and never throws", async () => {
     apply(dsh)
     assert.deepEqual(dsh.warnings, ["pult: plugin is off, TypeError"])
   } finally {
-    process.env.LOCALAPPDATA = saved
+    process.env.USERPROFILE = saved
   }
 })
 

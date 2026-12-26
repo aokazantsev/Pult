@@ -58,7 +58,7 @@ desktop-приложения Claude Code, как отмечает окно по 
 ### `status`
 
 ```json
-{"ok":true,"version":"0.1","pid":17716,"exe":"D:\\…\\Pult.exe","data":"C:\\Users\\…\\AppData\\Local\\Pult",
+{"ok":true,"version":"0.1","pid":17716,"exe":"D:\\…\\Pult.exe","data":"C:\\Users\\…\\.pult",
  "hooks":{"state":"listening","port":47652,"text":"Приём хуков: 127.0.0.1:47652"},
  "relay":{"text":"Сервер: связь есть, телефон на экране","paired":true,"unpairing":false,"server":"https://example.com/pult",
           "pair":"…","fingerprint":"1234 5678 …","paired_at":"2026-11-08T14:10:02","folders":["D:\\work\\lab"],

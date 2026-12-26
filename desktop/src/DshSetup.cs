@@ -73,7 +73,7 @@ namespace Pult
 
         private string Url
         {
-            get { return new Uri(RealPath.Of(files.EntryPath)).AbsoluteUri; }
+            get { return new Uri(files.EntryPath).AbsoluteUri; }
         }
 
         public AgentSetupReport Look()
