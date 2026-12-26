@@ -8,7 +8,8 @@ namespace Pult
     {
         public static readonly IList<IAgentSetup> All = new IAgentSetup[]
         {
-            new DshSetup(DshSetup.DefaultHome, new PluginFiles(UserDataPaths.File("plugins"), "dsh", "dsh.mjs"))
+            new DshSetup(DshSetup.DefaultHome, new PluginFiles(UserDataPaths.File("plugins"), "dsh", "dsh.mjs")),
+            new OpenCodeSetup(OpenCodeSetup.DefaultHome, new PluginFiles(UserDataPaths.File("plugins"), "opencode", "opencode.mjs"))
         };
 
         public static IAgentSetup Find(string id)

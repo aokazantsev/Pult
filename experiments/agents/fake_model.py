@@ -3,6 +3,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = open(sys.argv[2], "a", encoding="utf-8", buffering=1) if len(sys.argv) > 2 else sys.stderr
 
+SUMMARY = "say ## Objective\n- lab\n\n## Requirements\n- (none)\n\n## Work State\n### Completed\n- (none)\n\n## Next Move\n1. (none)"
+
 def texts(content):
     if isinstance(content, str):
         return [content]
@@ -29,8 +31,10 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         steps, done = script(body.get("messages", []))
         step = steps[done] if done < len(steps) else "say done"
-        kind, _, rest = step.partition(" ")
         last = body.get("messages", [{}])[-1]
+        if any(text.startswith("You MUST summarize") for text in texts(last.get("content"))):
+            step = SUMMARY
+        kind, _, rest = step.partition(" ")
         LOG.write(json.dumps({"t": round(time.time(), 3), "path": self.path, "step": step, "done": done, "n": len(body.get("messages", [])),
             "tools": [t.get("name") for t in body.get("tools", [])], "last": last}, ensure_ascii=False)[:6000] + "\n")
         if kind == "fail":

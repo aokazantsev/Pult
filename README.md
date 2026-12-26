@@ -65,8 +65,8 @@ Pult.exe mode pc
 ## Документы
 
 - [Архитектура и протокол](docs/ARCHITECTURE.md)
-- [Проект поддержки OpenCode и DeepSeek Harness](docs/AGENTS-DESIGN.md) — плагин DSH готов
-  (`Pult.exe agent connect dsh`), плагин OpenCode — следующий
+- [Проект поддержки OpenCode и DeepSeek Harness](docs/AGENTS-DESIGN.md) — плагины готовы, подключение —
+  `Pult.exe agent connect dsh` и `agent connect opencode`
 - [Управление `Pult.exe` командами](docs/CONTROL.md), [сопряжение через adb](docs/ADB-PAIRING.md)
 - [Решения](docs/DECISIONS.md), [открытые факты платформы](docs/FACTS.md),
   [детали реализации по этапам](docs/IMPLEMENTATION.md)

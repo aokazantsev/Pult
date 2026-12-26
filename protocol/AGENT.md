@@ -288,18 +288,18 @@ Pult просит `history` раз на соединение и сопряжен
 
 | Канал | OpenCode | DSH |
 |---|---|---|
-| `thread` | `session.created`, `session.renamed`; `parentID`; `location.directory` | тред `sessionController`, `session/title` |
+| `thread` | `session.get` при первом событии треда, `session.renamed`, `moved`, `deleted`; `parentID`; `location.directory` | тред `sessionController`, `session/title` |
 | `working` | `session.execution.started` | `turn/start` |
 | `done` | `session.execution.succeeded`, `interrupted` | `turn/end`: `completed`, `aborted` |
 | `error` | `session.execution.failed`: `error.type`, текст — `notice` | `turn/end`: `error`, `code`, текст — `notice` |
-| `user` | `session.inbox.delivered`, текст — из `enqueued` с тем же `inboxID`, только `item.type: user`; ключ — `inboxID`; `send` — по `id`, который вернул `session.prompt` | `user/message` с `source.kind: user`; ключ — `id`; `send` — `rpcId` |
+| `user` | `session.inbox.delivered`, текст — из сообщения `session.context` с `id`, равным `inboxID`, только `type: user`; первое сообщение субагента — `notice`; ключ — `inboxID`; `send` — по `id`, который вернул `session.prompt` | `user/message` с `source.kind: user`; ключ — `id`; `send` — `rpcId` |
 | `assistant` | `session.text.ended`; ключ — `assistantMessageID:ordinal` | `assistant/message`, блоки `text`; ключ — `id` сообщения и номер блока |
 | `tool_call` | `session.tool.called`; имя — из `session.tool.input.started` с тем же `id` | `tool/call` |
 | `tool_result` | `session.tool.success`, `failed` | `tool/result` |
 | `permission` | `permission.asked`: `action`, `resources` | `approval/request`; `reason_allowed: false` |
 | `choice` | `form.created` с полями выбора; иначе `other` | `user-questions/request` |
-| `request_closed` | `permission.replied`, `form.replied`, конец хода | ответ окна, отмена ожидания |
-| `history` | `session.context`: те же `id` сообщений и вызовов, номер текста — среди частей `text` сообщения | `sessionController.page`: те же события |
+| `request_closed` | `permission.replied`, `form.replied`, `form.cancelled`, конец хода | ответ окна, отмена ожидания |
+| `history` | `session.context`: те же `id` сообщений и вызовов, номер текста — среди частей `text` сообщения; после сжатия контекста — только с него | `sessionController.page`: те же события |
 
 Ключи вызова и итога — `id` вызова с разными приставками. Возможности `can` плагин называет, только если нужные функции агента на
 месте.

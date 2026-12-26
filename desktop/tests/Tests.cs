@@ -255,6 +255,16 @@ namespace Pult.Tests
             Run("plugin: pairing window takes plugin folders", PluginTests.PairingWindowTakesPluginFolders);
             Run("dsh plugin: conversation", DshPluginTests.Conversation);
             Run("dsh plugin: restart with an open request", DshPluginTests.RestartWithAnOpenRequest);
+            Run("opencode plugin: conversation", OpenCodePluginTests.Conversation);
+            Run("opencode plugin: restart with an open request", OpenCodePluginTests.RestartWithAnOpenRequest);
+            Run("opencode plugin: two folders", OpenCodePluginTests.TwoFolders);
+            Run("opencode setup: new file", OpenCodeSetupTests.NewFile);
+            Run("opencode setup: foreign files", OpenCodeSetupTests.ForeignFiles);
+            Run("opencode setup: edited file", OpenCodeSetupTests.EditedFile);
+            Run("opencode setup: update", OpenCodeSetupTests.Update);
+            Run("opencode setup: no agent and a busy file", OpenCodeSetupTests.NoAgentAndBusyFile);
+            Run("opencode setup: home folder", OpenCodeSetupTests.HomeFolder);
+            Run("opencode setup: commands", OpenCodeSetupTests.Commands);
             Run("agent setup: new file", AgentSetupTests.NewFile);
             Run("agent setup: foreign lines", AgentSetupTests.ForeignLines);
             Run("agent setup: empty forms", AgentSetupTests.EmptyForms);

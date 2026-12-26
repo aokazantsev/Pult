@@ -18,7 +18,7 @@ namespace Pult.Tests
 
         public static void Conversation()
         {
-            using (var plugin = new NodePlugin())
+            using (var plugin = new NodePlugin("dsh"))
             using (var rig = new PluginSocketRig())
             {
                 plugin.Connect(rig);
@@ -57,7 +57,7 @@ namespace Pult.Tests
 
         public static void RestartWithAnOpenRequest()
         {
-            using (var plugin = new NodePlugin())
+            using (var plugin = new NodePlugin("dsh"))
             using (var rig = new PluginSocketRig())
             {
                 plugin.Connect(rig);

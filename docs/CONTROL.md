@@ -31,7 +31,7 @@ PowerShell `Pult.exe` — оконная программа: без перена
 | `mode phone` / `mode pc` | режим «управление с телефона» / «с ПК» | одноимённые пункты меню |
 | `settings` | значения `settings.txt` | «Настройки (settings.txt)» |
 | `settings set <ключ> <значение>` | меняет одно значение в файле: `hook_port` (1–65535), `wait_seconds` (10–540), `choice_delivery` (0/1), `server` (`https://…`, пусто — не задан). `server` действует со следующего окна сопряжения; `hook_port` хуки берут сразу, а `Pult.exe` слушает новый порт только после перезапуска — сразу за ним `exit` и `start`, иначе события хуков теряются; остальное — после перезапуска `Pult.exe`, как и правка файла в Блокноте | правка файла в Блокноте |
-| `agent connect dsh` / `agent disconnect dsh` | подключает агента или снимает: пишет плагин в данные Pult и свой блок в файл настроек агента либо убирает их ([`desktop/README.md`](../desktop/README.md#подключение-агента)). Печатает `agent`, `name`, `state` (как в `status.agent_setup`), `file` — какой файл менялся, `changed` — было ли что менять. Файл менять нельзя — `failed`, в `message` причина и текст, который вписать самому | «Агенты» → имя агента |
+| `agent connect dsh\|opencode` / `agent disconnect dsh\|opencode` | подключает агента или снимает: пишет плагин в данные Pult и свою часть в файл агента (DSH — блок в настройках, OpenCode — файл в папке плагинов) либо убирает их ([`desktop/README.md`](../desktop/README.md#подключение-агента)). Печатает `agent`, `name`, `state` (как в `status.agent_setup`), `file` — какой файл менялся, `changed` — было ли что менять. Файл менять нельзя — `failed`, в `message` причина и что сделать самому | «Агенты» → имя агента |
 | `log [--lines <n>]` | последние строки `log.txt` (по умолчанию 50, до 2000) | «Журнал» |
 | `help` | список команд | — |
 
@@ -67,8 +67,10 @@ desktop-приложения Claude Code, как отмечает окно по 
  "mode":"phone",
  "threads":[{"thread":"…","title":"…","folder":"lab","status":"working","pc_dialog":false,"last_seq":12}],
  "requests":[{"id":"r-…","kind":"permission","thread":"…","tool":"Bash","answerable":true,"handed_to_hook":false,"seconds_left":280}],
- "agents":[{"agent":"dsh","name":"DeepSeek","agent_version":"0.3.0","plugin_version":"1","can":["send","interrupt"],"folder":null,"synced":true}],
- "agent_setup":[{"agent":"dsh","name":"DeepSeek Harness","state":"connected","file":"C:\\Users\\…\\.dsh\\cordis.patch.yml","problem":null}],
+ "agents":[{"agent":"dsh","name":"DeepSeek","agent_version":"0.3.0","plugin_version":"1","can":["send","interrupt"],"folder":null,"synced":true},
+           {"agent":"opencode","name":"OpenCode","agent_version":"2.6.7","plugin_version":"…","can":["send","interrupt"],"folder":"D:\\work\\lab","synced":true}],
+ "agent_setup":[{"agent":"dsh","name":"DeepSeek Harness","state":"connected","file":"C:\\Users\\…\\.dsh\\cordis.patch.yml","problem":null},
+                {"agent":"opencode","name":"OpenCode","state":"connected","file":"C:\\Users\\…\\.config\\opencode\\plugins\\pult\\index.ts","problem":null}],
  "tray":"Pult: с телефона, ждут ответа: 1",
  "pairing":null,
  "notices":[{"time":"2026-11-08T14:10:02","text":"Телефон подключён, отпечаток …"}]}
@@ -81,10 +83,11 @@ desktop-приложения Claude Code, как отмечает окно по 
 - `requests` — открытые запросы: `permission`, `choice`, `text`; `answerable: false` — карточка без действий
   (`choice_delivery=0`); `handed_to_hook` — решение телефона передано хуку или плагину; `seconds_left` — `null` у запроса
   агента с плагином: срока на ПК у него нет.
-- `agents` — подключённые плагины агентов: версии агента и плагина, что умеют, папка (если отвечают только за неё),
+- `agents` — подключённые плагины агентов: версии агента и плагина, что умеют, папка (если отвечают только за неё:
+  у OpenCode — своя запись на каждую открытую папку),
   `synced` — закончили ли называть свои треды. Claude Code здесь нет: он работает через хуки.
 - `agent_setup` — подключение агентов: `state` — `not_installed` (папки настроек агента нет), `disconnected`, `connected`,
-  `outdated` (блок указывает на прежнюю версию плагина или его файлы испорчены; `Pult.exe` чинит это при запуске); `problem` —
+  `outdated` (файл агента указывает на прежнюю версию плагина или его файлы испорчены; `Pult.exe` чинит это при запуске); `problem` —
   почему Pult не меняет файл. Работает ли агент сейчас, говорит `agents`.
 - `notices` — последние 20 уведомлений трея с этого запуска.
 

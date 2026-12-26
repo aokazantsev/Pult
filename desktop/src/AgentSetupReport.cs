@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace Pult
 {
@@ -8,6 +10,24 @@ namespace Pult
         public string File;
         public string Problem;
         public bool Changed;
+
+        public static AgentSetupReport Of(string home, string file, Action<AgentSetupReport> action)
+        {
+            var report = new AgentSetupReport { File = file, State = Directory.Exists(home) ? AgentSetupState.Disconnected : AgentSetupState.NotInstalled };
+            try
+            {
+                action(report);
+            }
+            catch (IOException error)
+            {
+                report.Problem = error.Message;
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                report.Problem = error.Message;
+            }
+            return report;
+        }
 
         public Dictionary<string, object> Describe(IAgentSetup setup)
         {

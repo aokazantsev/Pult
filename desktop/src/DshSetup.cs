@@ -78,7 +78,7 @@ namespace Pult
 
         public AgentSetupReport Look()
         {
-            return Guarded(report =>
+            return AgentSetupReport.Of(home, FilePath, report =>
             {
                 if (File.Exists(FilePath)) Read(report, FileAccess.Read, (stream, patch) => { });
             });
@@ -86,9 +86,9 @@ namespace Pult
 
         public AgentSetupReport Connect()
         {
-            return Guarded(report =>
+            return AgentSetupReport.Of(home, FilePath, report =>
             {
-                if (!Directory.Exists(home))
+                if (report.State == AgentSetupState.NotInstalled)
                 {
                     report.Problem = "нет папки " + home + ": сначала запустите " + Name;
                     return;
@@ -113,7 +113,7 @@ namespace Pult
 
         public AgentSetupReport Disconnect()
         {
-            return Guarded(report =>
+            return AgentSetupReport.Of(home, FilePath, report =>
             {
                 bool empty = false;
                 if (File.Exists(FilePath)) Read(report, FileAccess.ReadWrite, (stream, patch) =>
@@ -133,24 +133,6 @@ namespace Pult
                 if (empty) File.Delete(FilePath);
                 if (report.Problem == null) files.DeleteAll();
             });
-        }
-
-        private AgentSetupReport Guarded(Action<AgentSetupReport> action)
-        {
-            var report = new AgentSetupReport { File = FilePath, State = Directory.Exists(home) ? AgentSetupState.Disconnected : AgentSetupState.NotInstalled };
-            try
-            {
-                action(report);
-            }
-            catch (IOException error)
-            {
-                report.Problem = error.Message;
-            }
-            catch (UnauthorizedAccessException error)
-            {
-                report.Problem = error.Message;
-            }
-            return report;
         }
 
         private void Read(AgentSetupReport report, FileAccess access, Action<FileStream, DshPatch> action)

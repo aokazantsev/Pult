@@ -387,8 +387,8 @@ namespace Pult
             AgentSetupReport before = setup.Look();
             bool connect = !IsConnected(before);
             string question = connect
-                ? "Подключить " + setup.Name + "? Pult добавит в файл\n" + before.File + "\nсвой блок, остальное не меняется:\n\n" + setup.Change
-                : "Отключить " + setup.Name + "? Pult уберёт свой блок из файла\n" + before.File + "\nостальное не меняется.";
+                ? "Подключить " + setup.Name + "? Pult запишет в файл\n" + before.File + "\nсвою часть, чужое не меняется:\n\n" + setup.Change
+                : "Отключить " + setup.Name + "? Pult уберёт свою часть из файла\n" + before.File + "\nЧужое не меняется.";
             if (MessageBox.Show(question, AppIdentity.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             AgentSetupReport after = AgentCatalog.Apply(setup, connect);
             if (after.Problem != null) MessageBox.Show(after.File + "\n" + after.Problem, AppIdentity.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);

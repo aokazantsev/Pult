@@ -14,10 +14,10 @@ namespace Pult.Tests
         private readonly BlockingCollection<string> lines = new BlockingCollection<string>();
         private readonly Process process;
 
-        public NodePlugin()
+        public NodePlugin(string agent)
         {
             Directory.CreateDirectory(data);
-            process = Process.Start(new ProcessStartInfo("node.exe", "\"" + Path.GetFullPath("plugins\\tests\\host.mjs") + "\" \"" + data + "\"")
+            process = Process.Start(new ProcessStartInfo("node.exe", "\"" + Path.GetFullPath("plugins\\tests\\host.mjs") + "\" \"" + data + "\" " + agent)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
