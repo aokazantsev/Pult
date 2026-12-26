@@ -1,11 +1,15 @@
+import { isDeepStrictEqual } from "node:util"
 import { OpenCodeAgent } from "../opencode.mjs"
 import { nameOfTask } from "../protocol.mjs"
 import { FakeOpenCode } from "./fakeOpenCode.mjs"
 import { DEMO, FAST, GONE_MS, TASK_TIMES, sleeper } from "./taskBench.mjs"
 
 const NAMES = {
-  create: "create thread", prompt: "prompt", interrupt: "interrupt", permission: "allow once", form: "say nobody is here",
+  create: "create thread", prompt: "prompt", interrupt: "interrupt",
+  permission: (reply) => (isDeepStrictEqual(reply, { decision: "once" }) ? "allow once" : `permission ${JSON.stringify(reply)}`),
+  form: (answer) => (/^Человека рядом нет/.test(answer.q0) ? "say nobody is here" : `form ${JSON.stringify(answer)}`),
 }
+const nameOf = ([type, , details]) => (typeof NAMES[type] === "function" ? NAMES[type](details) : NAMES[type])
 const FIELD = { key: "q0", title: "Color", type: "string", custom: true, options: [{ value: "red", label: "Red" }] }
 
 export class OpenCodeTaskBench {
@@ -45,7 +49,7 @@ export class OpenCodeTaskBench {
   }
 
   get did() {
-    return [...this.calls.map(([type]) => NAMES[type]), ...this.extra]
+    return [...this.calls.map(nameOf), ...this.extra]
   }
 
   turn({ thread, by, task, work }) {

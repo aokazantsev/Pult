@@ -48,7 +48,11 @@ copy_plugin(plugin)
 env = bench.environment(ELECTRON_RUN_AS_NODE="1", DSH_HOME=str(settings), DSH_TELEMETRY_DISABLED="1", PULT_LAB_KEY="lab")
 other = Path(tempfile.gettempdir()) / "pult-client-lab"
 other.mkdir(exist_ok=True)
-failed = []
+failed, skipped = [], []
+
+
+class Skip(Exception):
+    pass
 
 
 def start_agent():
@@ -69,6 +73,11 @@ def asked(thread):
 
 def said(thread):
     return [one["text"] for _, one in host.log if one["type"] == "entry" and one["thread"] == thread and one["kind"] == "assistant"]
+
+
+def is_running(program):
+    found = subprocess.run(["tasklist", "/NH", "/FO", "CSV", "/FI", f"IMAGENAME eq {program}"], capture_output=True, creationflags=0x08000000).stdout
+    return program.lower().encode() in found.lower()
 
 
 def alive(path):
@@ -101,6 +110,9 @@ def check(name):
         started = time.time()
         try:
             print(f"[ok] {name} ({action() or ''}) {time.time() - started:.1f}s", flush=True)
+        except Skip as reason:
+            skipped.append(name)
+            print(f"[пропущено] {name}: {reason}", flush=True)
         except Exception as error:
             failed.append(name)
             print(f"[НЕТ] {name}: {type(error).__name__} {str(error)[:700]}", flush=True)
@@ -246,13 +258,19 @@ try:
 
     @check("команда Pult.exe из песочницы DSH")
     def sandbox():
+        if not PULT.is_file():
+            raise Skip(f"нет {PULT.name}: собрать или указать PULT_EXE")
+        if not is_running(PULT.name):
+            raise Skip(f"{PULT.name} не запущен")
         command = f"$o = & '{PULT}' status | Out-String; 'code ' + $LASTEXITCODE + ' ok ' + $o.Contains('\"ok\":true') + $(if (-not $o.Contains('\"ok\":true')) {{ $o }})"
         found = {}
         for folder, mode in ((other, "ask"), (bench.work, "full")):
             name, thread = client.start(shell(command) + "\nLAB say после", folder, mode)
             client.finished(name)
             found[mode] = outputs(thread)[0][:400]
+        expect("ok True" in found["full"] and "ok False" in found["ask"], found)
         return json.dumps(found, ensure_ascii=False)
+
     @check("перезапуск агента посреди задачи: lost, режим возвращён, готовая задача помнит ответ")
     def restart():
         link = host.link()
@@ -278,4 +296,5 @@ try:
 finally:
     bench.stop()
     shutil.rmtree(other, ignore_errors=True)
+print("пропущено:", skipped or "ничего")
 print("не прошло:", failed or "ничего")

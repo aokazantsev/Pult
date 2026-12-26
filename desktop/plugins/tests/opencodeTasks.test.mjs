@@ -222,6 +222,7 @@ test("a request of the time before the plugin came is answered too", async () =>
   code.askPermission(THREAD, "per_1")
   bench.start()
   await until(() => code.calls.some(([type]) => type === "permission"), "allowed")
+  assert.deepEqual(code.calls.at(-1), ["permission", "per_1", { decision: "once" }])
 })
 
 test("a question that does not take text is cancelled, an unanswered one is left to a person", async () => {

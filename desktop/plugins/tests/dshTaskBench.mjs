@@ -8,6 +8,11 @@ const NAMES = { create: "create thread", prompt: "prompt", cancel: "interrupt", 
 const MODES = { "danger-full-access": "set mode full", "workspace-write": "set mode ask" }
 const COLOR = { id: "color", question: "Which color?", options: [{ label: "Red" }] }
 
+const NAMES_OF_ANSWERS = [
+  [(answer) => answer === "allowed-once", "allow once"],
+  [(answer) => /^Человека рядом нет/.test(answer.answers?.[0].custom), "say nobody is here"],
+]
+
 export class DshTaskBench {
   static keepsMode = true
   dsh = new FakeDsh().lead()
@@ -84,7 +89,7 @@ export class DshTaskBench {
     const shown = kind === "permission"
       ? this.dsh.request("approval/request", { agent: { session }, toolName: "pwsh" })
       : this.dsh.request("user-questions/request", { agent: { session }, questions: [COLOR] })
-    shown.result.then((answer) => this.extra.push(answer === "allowed-once" ? "allow once" : answer.answers[0].custom && "say nobody is here"), () => {})
+    shown.result.then((answer) => this.extra.push(NAMES_OF_ANSWERS.find(([isIt]) => isIt(answer))?.[1] ?? `answer ${JSON.stringify(answer)}`), () => {})
   }
 
   leave() {
