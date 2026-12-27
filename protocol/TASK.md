@@ -1,7 +1,7 @@
 # Pult: команда `task`
 
 Нормативная спецификация команды `Pult.exe task`: вызов, коды выхода, файлы итога. Команда — клиент ПК: обмен с `Pult.exe` —
-[`MESSAGES.md`](MESSAGES.md) §12. Зачем она — [`docs/PC-CLIENT-DESIGN.md`](../docs/PC-CLIENT-DESIGN.md), решения — D-112…D-125, D-132…D-138.
+[`MESSAGES.md`](MESSAGES.md) §12. Зачем она — [`docs/PC-CLIENT-DESIGN.md`](../docs/PC-CLIENT-DESIGN.md), решения — D-112…D-125, D-132…D-140.
 
 ## 1. Вызов
 

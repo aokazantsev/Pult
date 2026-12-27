@@ -13,6 +13,9 @@ namespace Pult
 
         public static HttpWebRequest Create(string url, string method, IDictionary<string, string> headers, int timeoutMs)
         {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            ServicePointManager.DefaultConnectionLimit = 16;
+            ServicePointManager.Expect100Continue = false;
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = method;
             request.Timeout = timeoutMs;

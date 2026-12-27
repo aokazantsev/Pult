@@ -60,6 +60,7 @@ namespace Pult.Tests
             Run("transcript cursor keeps partial line", CursorPartialLine);
             Run("transcript signals", SignalsScan);
             Run("hook channel line protocol", ChannelLineProtocol);
+            Run("every request allows tls 1.2", RelayTests.EveryRequestAllowsTls12);
             Run("processed ids survive restart", RelayTests.ProcessedIdsSurviveRestart);
             Run("processed ids are bounded", RelayTests.ProcessedIdsAreBounded);
             Run("processed ids tolerate broken input", RelayTests.ProcessedIdsTolerateBrokenInput);
@@ -218,6 +219,7 @@ namespace Pult.Tests
             Run("task command: a busy folder is not touched", TaskCommandTests.BusyFolderIsNotTouched);
             Run("task command: progress renews the patience", TaskCommandTests.ProgressRenewsPatience);
             Run("task command: output folder", TaskCommandTests.OutputFolder);
+            Run("task command: output folder without owner rights", TaskCommandTests.OutputFolderWithoutOwnerRights);
             Run("task command: the link breaks", TaskCommandTests.LinkBreaks);
             Run("task command: parts are sent again", TaskCommandTests.PartsAreSentAgain);
             Run("task command: stops", TaskCommandTests.Stops);
@@ -327,20 +329,41 @@ namespace Pult.Tests
             Run("agent setup: tray texts", AgentSetupTests.TrayTexts);
             Console.WriteLine();
             Console.WriteLine("passed " + passed + ", failed " + failed);
-            try
-            {
-                Directory.Delete(Sandbox, true);
-            }
-            catch (IOException)
-            {
-            }
-            return failed == 0 ? 0 : 1;
+            bool clean = Cleanup();
+            if (!clean) Console.WriteLine("FAIL  not removed: " + Sandbox);
+            return failed == 0 && clean ? 0 : 1;
         }
 
         private static void Isolate()
         {
             Directory.CreateDirectory(Sandbox);
+            Environment.SetEnvironmentVariable("TMP", Sandbox);
+            Environment.SetEnvironmentVariable("TEMP", Sandbox);
             typeof(UserDataPaths).GetField("Directory", BindingFlags.Static | BindingFlags.Public).SetValue(null, Sandbox);
+        }
+
+        private static bool Cleanup()
+        {
+            for (int attempt = 0; attempt < 50; attempt++)
+            {
+                try
+                {
+                    Directory.Delete(Sandbox, true);
+                    return true;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    return true;
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+                Thread.Sleep(100);
+            }
+            return false;
         }
 
         private static void Run(string name, Action test)

@@ -52,9 +52,6 @@ namespace Pult
             this.settings = settings;
             AppLog.Append("settings: " + settings.Describe());
             GC.KeepAlive(ui.Handle);
-            ServicePointManager.DefaultConnectionLimit = 16;
-            ServicePointManager.Expect100Continue = false;
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             ThreadPool.QueueUserWorkItem(state => sessions.Warm());
             broker = new Broker(relay, UserDataPaths.Directory, Broker.DefaultTickMs, Broker.DefaultSnapshotDelayMs);
             var claude = new ClaudeCode(broker, sessions, TimeSpan.FromSeconds(settings.WaitSeconds), HookPollMs) { ChoiceDelivery = settings.ChoiceDelivery };

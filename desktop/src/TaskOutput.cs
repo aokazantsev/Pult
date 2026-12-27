@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -15,6 +17,7 @@ namespace Pult
         private const string LockName = "result.lock";
         private const int Attempts = 20;
         private const int RetryMs = 100;
+        private const int MoveReplaceExisting = 1;
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
         private readonly string folder;
@@ -137,11 +140,13 @@ namespace Pult
             File.WriteAllText(temp, Json.Write(result), Utf8);
             Insist(() =>
             {
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
+                if (!MoveFileEx(temp, path, MoveReplaceExisting)) throw new IOException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
                 return true;
             });
         }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool MoveFileEx(string from, string to, int flags);
 
         private static T Insist<T>(Func<T> action)
         {

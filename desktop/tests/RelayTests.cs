@@ -10,6 +10,21 @@ namespace Pult.Tests
 {
     internal static class RelayTests
     {
+        public static void EveryRequestAllowsTls12()
+        {
+            SecurityProtocolType before = ServicePointManager.SecurityProtocol;
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls;
+                RelayHttp.Create("https://example.com/", "GET", null, 1000);
+                Expect((ServicePointManager.SecurityProtocol & SecurityProtocolType.Tls12) != 0, "tls 1.2 without the tray");
+            }
+            finally
+            {
+                ServicePointManager.SecurityProtocol = before;
+            }
+        }
+
         public static void ProcessedIdsSurviveRestart()
         {
             string path = TempFile();

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 
 namespace Pult.Tests
@@ -387,6 +389,20 @@ namespace Pult.Tests
             };
             Ends(Execute(call, path), "done", 0, null);
             Expect(Text(call, "answer.md").Length == 12, "a slow transfer with breaks goes to its end");
+        }
+
+        public static void OutputFolderWithoutOwnerRights()
+        {
+            TaskCall call = NewRun(NewFolder());
+            var rights = new DirectorySecurity();
+            rights.SetAccessRuleProtection(true, false);
+            foreach (SecurityIdentifier sid in new[] { new SecurityIdentifier("S-1-3-4"), WindowsIdentity.GetCurrent().User })
+            {
+                rights.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            }
+            Directory.CreateDirectory(call.Out, rights);
+            Ends(Execute(call, Working(call, "done", "x")), "done", 0, null);
+            Expect(Json.String(Json.ParseObject(Text(call, "result.json")), "status") == "done", "the result replaces the running one in a sandboxed folder");
         }
 
         public static void OutputFolder()
